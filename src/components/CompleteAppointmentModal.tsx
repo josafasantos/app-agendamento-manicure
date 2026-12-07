@@ -1,26 +1,31 @@
 import { useState } from "react";
 import { CheckCircle2, DollarSign, RotateCcw, X, MessageSquare, Loader2 } from "lucide-react";
 import { formatCurrency } from "../lib/utils";
-import type { Appointment } from "../types";
+import { endTimeFor, studioDate } from "../lib/scheduling";
+import type { Appointment, Service } from "../types";
 import { completeAppointmentWithPayment, createAppointment } from "../services/firestoreService";
 
 interface CompleteModalProps {
   appointment: Appointment;
+  maintenanceCycleDays: number;
+  services: Service[];
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
 }
 
-export function CompleteAppointmentModal({ appointment, isOpen, onClose, onSuccess }: CompleteModalProps) {
+export function CompleteAppointmentModal({ appointment, maintenanceCycleDays, services, isOpen, onClose, onSuccess }: CompleteModalProps) {
+  const [error, setError] = useState("");
+  const returnService = services.find(s => s.active && s.category === "manutencao");
   const [paymentMethod, setPaymentMethod] = useState<"pix" | "cartao" | "dinheiro">("pix");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isCompletedStep, setIsCompletedStep] = useState(false);
 
-  // Calcula a data sugerida para o retorno (20 dias a partir da data do agendamento)
-  const appDate = new Date(appointment.date + "T12:00:00");
+  // Usa o ciclo configurado e a data do estúdio.
+  const appDate = new Date(appointment.date + "T12:00:00-03:00");
   const returnDate = new Date(appDate);
-  returnDate.setDate(returnDate.getDate() + 20);
-  const suggestedReturnDateStr = returnDate.toISOString().split("T")[0];
+  returnDate.setDate(returnDate.getDate() + maintenanceCycleDays);
+  const suggestedReturnDateStr = studioDate(returnDate);
 
   const [returnDateInput, setReturnDateInput] = useState(suggestedReturnDateStr);
   const [returnTimeInput, setReturnTimeInput] = useState(appointment.startTime);
@@ -30,43 +35,45 @@ export function CompleteAppointmentModal({ appointment, isOpen, onClose, onSucce
   if (!isOpen) return null;
 
   const handleFinish = async () => {
+    setError("");
     setIsSubmitting(true);
     try {
       await completeAppointmentWithPayment(appointment, paymentMethod);
       setIsSubmitting(false);
       setIsCompletedStep(true);
     } catch (err) {
-      console.error("Erro ao concluir atendimento:", err);
+      setError(err instanceof Error ? err.message : "Erro ao registrar recebimento.");
       setIsSubmitting(false);
     }
   };
 
   const handleScheduleReturn = async () => {
+    setError("");
     setIsBookingReturn(true);
     try {
       await createAppointment({
         clientName: appointment.clientName,
         clientPhone: appointment.clientPhone,
-        serviceId: appointment.serviceId,
-        serviceTitle: "Manutenção de Alongamento",
-        totalPrice: appointment.totalPrice,
-        totalDurationMinutes: appointment.totalDurationMinutes,
+        serviceId: returnService?.id || appointment.serviceId,
+        serviceTitle: returnService?.title || appointment.serviceTitle,
+        totalPrice: returnService?.price ?? appointment.totalPrice,
+        totalDurationMinutes: returnService?.durationMinutes ?? appointment.totalDurationMinutes,
         date: returnDateInput,
         startTime: returnTimeInput,
-        endTime: appointment.endTime,
+        endTime: endTimeFor(returnTimeInput, returnService?.durationMinutes ?? appointment.totalDurationMinutes),
         notes: "Retorno agendado na mesa de atendimento"
       });
       setIsBookingReturn(false);
       setReturnBookedSuccess(true);
     } catch (err) {
-      console.error("Erro ao agendar retorno:", err);
+      setError(err instanceof Error ? err.message : "Erro ao agendar retorno.");
       setIsBookingReturn(false);
     }
   };
 
   const openWhatsAppReturnInvite = () => {
     const text = encodeURIComponent(
-      `Olá ${appointment.clientName}! Passando para lembrar que sua próxima manutenção de unhas está prevista para ${returnDateInput} às ${returnTimeInput}. Já deixei seu horário reservado, confirma para mim? 😊`
+      `Olá ${appointment.clientName}! Passando para lembrar que sua próxima manutenção de unhas está prevista para ${returnDateInput} às ${returnTimeInput}. Podemos reservar esse horário para você? 😊`
     );
     window.open(`https://wa.me/55${appointment.clientPhone}?text=${text}`, "_blank");
   };
@@ -80,6 +87,7 @@ export function CompleteAppointmentModal({ appointment, isOpen, onClose, onSucce
         className="bg-white rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl space-y-5 border border-rose-100 max-h-[90dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
+        {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
         {!isCompletedStep ? (
           <>
             <div className="flex items-center justify-between">
@@ -177,12 +185,13 @@ export function CompleteAppointmentModal({ appointment, isOpen, onClose, onSucce
             <div className="bg-pink-50/70 p-4 rounded-2xl border border-pink-100 text-left space-y-3">
               <div className="flex items-center gap-2 text-pink-900 font-bold text-xs">
                 <RotateCcw className="w-4 h-4 text-pink-600" />
-                <span>Agendar Retorno de Manutenção (20 dias)</span>
+                <span>Agendar Retorno de Manutenção ({maintenanceCycleDays} dias)</span>
               </div>
               <p className="text-[11px] text-slate-600">
                 A cliente está na mesa. Garanta a recorrência reservando a próxima manutenção agora:
               </p>
 
+              <p className="text-xs text-slate-600">{returnService?.title || appointment.serviceTitle} • {formatCurrency(returnService?.price ?? appointment.totalPrice)} • {returnService?.durationMinutes ?? appointment.totalDurationMinutes} min</p>
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <div>
                   <label className="block text-[10px] font-semibold text-slate-600 mb-1">Data Prevista</label>

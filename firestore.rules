@@ -2,35 +2,52 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Regras para serviços (Público pode ler, manicure autenticada pode editar)
+    function staff() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/staff/$(request.auth.uid))
+        && get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.active == true
+        && get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.role in ['owner', 'staff'];
+    }
+    match /staff/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow list, write: if false;
+    }
     match /services/{serviceId} {
       allow read: if true;
-      allow write: if request.auth != null;
+      allow write: if staff();
     }
 
     // Regras para configurações do estúdio (Público pode ler horário e endereço)
     match /settings/{docId} {
-      allow read: if true;
-      allow write: if request.auth != null;
+      allow read: if docId == 'business';
+      allow write: if docId == 'business' && staff();
     }
 
-    // Regras para agendamentos (Público pode ler horários e criar agendamento)
+    // Dados privados. Consulta pública e reservas passam por funções autenticadas pelo servidor.
     match /appointments/{appointmentId} {
-      allow read: if true;
-      allow create: if request.resource.data.clientName is string
-                    && request.resource.data.clientPhone is string
-                    && request.resource.data.startTime is string;
-      allow update, delete: if request.auth != null;
+      allow read: if staff();
+      allow write: if false; // All mutations use trusted functions.
     }
 
-    // Ficha de clientes: público pode criar/atualizar no agendamento; apenas manicure pode listar/ler
+    // Fichas criadas pelo servidor; acesso direto restrito à equipe.
     match /clients/{clientId} {
-      allow create, update: if true;
-      allow read, delete: if request.auth != null;
+      allow read, update: if staff();
+      allow create, delete: if false;
     }
 
     match /transactions/{transactionId} {
-      allow read, write: if request.auth != null;
+      allow read: if staff();
+      allow create: if staff()
+        && request.resource.data.keys().hasOnly(['id', 'date', 'type', 'amount', 'category', 'paymentMethod', 'description'])
+        && request.resource.data.id == transactionId
+        && request.resource.data.type == 'expense'
+        && request.resource.data.amount is number && request.resource.data.amount > 0
+        && request.resource.data.date is string
+        && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.category in ['servico', 'produto', 'insumo', 'outro']
+        && request.resource.data.paymentMethod in ['pix', 'cartao', 'dinheiro']
+        && request.resource.data.description is string;
+      allow update, delete: if false;
     }
   }
 }

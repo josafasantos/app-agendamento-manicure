@@ -2,9 +2,10 @@ import { useState } from "react";
 import { Lock, Mail, Key, X, AlertCircle, CheckCircle2, Loader2, ArrowLeft } from "lucide-react";
 import {
   signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
+  signOut,
   sendPasswordResetEmail
 } from "firebase/auth";
+import { getStaffRole } from "../services/firestoreService";
 import { auth } from "../lib/firebase";
 
 interface LoginModalProps {
@@ -15,8 +16,6 @@ interface LoginModalProps {
 
 type AuthMode = "login" | "first_access" | "reset_password";
 
-// E-mail da manicure proprietária autorizada a criar o primeiro acesso
-const OWNER_EMAIL = "josafaalvesdossantos@gmail.com";
 
 export function LoginModal({ isOpen, onClose, onSuccess }: LoginModalProps) {
   const [email, setEmail] = useState("");
@@ -44,19 +43,15 @@ export function LoginModal({ isOpen, onClose, onSuccess }: LoginModalProps) {
       }
 
       if (mode === "first_access") {
-        // Validação: apenas a manicure proprietária pode criar o primeiro acesso pela tela pública
-        if (email.trim().toLowerCase() !== OWNER_EMAIL.toLowerCase()) {
-          setIsLoading(false);
-          setErrorMessage(
-            "Apenas o e-mail da manicure proprietária pode realizar o primeiro acesso. Novos membros devem ser cadastrados pela manicure dentro do painel."
-          );
-          return;
-        }
-
-        await createUserWithEmailAndPassword(auth, email.trim(), password);
-      } else {
-        // Modo Login normal
-        await signInWithEmailAndPassword(auth, email.trim(), password);
+        await sendPasswordResetEmail(auth, email.trim());
+        setIsLoading(false);
+        setSuccessMessage("Se seu acesso já foi autorizado, você receberá um link para definir a senha.");
+        return;
+      }
+      const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
+      if (!await getStaffRole(credential.user.uid)) {
+        await signOut(auth);
+        throw new Error("Seu acesso ao estúdio ainda não foi autorizado pela proprietária.");
       }
 
       setIsLoading(false);
@@ -102,7 +97,7 @@ export function LoginModal({ isOpen, onClose, onSuccess }: LoginModalProps) {
   const getSubtitle = () => {
     switch (mode) {
       case "first_access":
-        return "Defina sua senha de administradora do estúdio";
+        return "Receba um link por e-mail para definir sua senha";
       case "reset_password":
         return "Receba um link seguro para cadastrar ou trocar sua senha";
       default:
@@ -167,23 +162,21 @@ export function LoginModal({ isOpen, onClose, onSuccess }: LoginModalProps) {
             </div>
           </div>
 
-          {mode !== "reset_password" && (
+          {mode === "login" && (
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="block text-xs font-semibold text-slate-700">Senha</label>
-                {mode === "login" && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode("reset_password");
-                      setErrorMessage("");
-                      setSuccessMessage("");
-                    }}
-                    className="text-[11px] text-rose-600 hover:text-rose-700 font-medium"
-                  >
-                    Esqueceu a senha?
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode("reset_password");
+                    setErrorMessage("");
+                    setSuccessMessage("");
+                  }}
+                  className="text-[11px] text-rose-600 hover:text-rose-700 font-medium"
+                >
+                  Esqueceu a senha?
+                </button>
               </div>
               <div className="relative">
                 <Key className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
@@ -212,7 +205,7 @@ export function LoginModal({ isOpen, onClose, onSuccess }: LoginModalProps) {
             ) : mode === "reset_password" ? (
               "Enviar Link de Redefinição"
             ) : mode === "first_access" ? (
-              "Criar Senha e Acessar"
+              "Enviar Link de Primeiro Acesso"
             ) : (
               "Entrar no Painel"
             )}

@@ -17,11 +17,15 @@ export function ClientDetailModal({ client, isOpen, onClose, onSuccess }: Client
   const [allergies, setAllergies] = useState(client.allergies || "");
   const [notes, setNotes] = useState(client.notes || "");
   const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState("");
 
   if (!isOpen) return null;
 
+  const visits = client.totalVisits ?? 0;
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError("");
     setIsSaving(true);
     try {
       await updateClientProfile(client.id, {
@@ -35,6 +39,7 @@ export function ClientDetailModal({ client, isOpen, onClose, onSuccess }: Client
       onClose();
     } catch (err) {
       console.error("Erro ao salvar perfil da cliente:", err);
+      setError(err instanceof Error ? err.message : "Erro ao salvar ficha da cliente.");
       setIsSaving(false);
     }
   };
@@ -70,13 +75,19 @@ export function ClientDetailModal({ client, isOpen, onClose, onSuccess }: Client
         <div className="grid grid-cols-2 gap-2 text-center text-xs">
           <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
             <span className="text-slate-500 block text-[10px]">Visitas Concluídas</span>
-            <strong className="text-sm text-slate-900">{client.totalVisits || 1} vezes</strong>
+            <strong className="text-sm text-slate-900">{visits} {visits === 1 ? "vez" : "vezes"}</strong>
           </div>
           <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
             <span className="text-slate-500 block text-[10px]">Último Atendimento</span>
-            <strong className="text-sm text-rose-600">{client.lastVisitDate || "Recente"}</strong>
+            <strong className="text-sm text-rose-600">{client.lastVisitDate || "Sem visitas"}</strong>
           </div>
         </div>
+
+        {error && (
+          <p role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+            {error}
+          </p>
+        )}
 
         <form onSubmit={handleSave} className="space-y-4">
           <div>

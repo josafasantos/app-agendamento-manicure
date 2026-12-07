@@ -1,8 +1,6 @@
 import { useState } from "react";
 import { UserPlus, Mail, Key, X, AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
-import { initializeApp, deleteApp } from "firebase/app";
-import { getAuth, createUserWithEmailAndPassword, signOut } from "firebase/auth";
-import { firebaseConfig } from "../lib/firebase";
+import { createStaffAccess } from "../services/firestoreService";
 
 interface AddStaffModalProps {
   isOpen: boolean;
@@ -25,23 +23,14 @@ export function AddStaffModal({ isOpen, onClose }: AddStaffModalProps) {
     setErrorMessage("");
     setSuccessMessage("");
 
-    // Cria app secundário para não deslogar a manicure atual
-    const tempAppName = `TempApp_${Date.now()}`;
-    const tempApp = initializeApp(firebaseConfig, tempAppName);
-    const tempAuth = getAuth(tempApp);
-
     try {
-      await createUserWithEmailAndPassword(tempAuth, email.trim(), password);
-      await signOut(tempAuth);
-      await deleteApp(tempApp);
-
+      await createStaffAccess(email.trim(), password, name.trim());
       setIsLoading(false);
       setSuccessMessage(`Acesso para ${email} criado com sucesso!`);
       setEmail("");
       setPassword("");
       setName("");
     } catch (err: unknown) {
-      await deleteApp(tempApp);
       setIsLoading(false);
       const error = err as { code?: string; message?: string };
       console.error("Erro ao criar membro da equipe:", error);

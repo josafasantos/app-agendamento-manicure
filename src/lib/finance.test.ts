@@ -76,3 +76,16 @@ describe("Finance - Métricas Financeiras e Caixa", () => {
     expect(metrics.cashTotal).toBe(110);
   });
 });
+
+it("isola mês e ano, inclusive os meios de pagamento", () => {
+  const transactions = [
+    {date:"2026-10-10",type:"income",amount:100,paymentMethod:"pix"},
+    {date:"2025-11-10",type:"income",amount:200,paymentMethod:"cartao"},
+    {date:"2026-12-10",type:"expense",amount:70,paymentMethod:"pix"},
+    {date:"2026-11-23",type:"income",amount:50,paymentMethod:"dinheiro"},
+    {date:"2026-11-20",type:"expense",amount:10,paymentMethod:"pix"}
+  ] as Transaction[];
+  expect(calculateFinanceMetrics(transactions,"2026-11-23")).toEqual({
+    todayIncome:50,monthIncome:50,monthExpense:10,netProfit:40,pixTotal:0,cardTotal:0,cashTotal:50
+  });
+});

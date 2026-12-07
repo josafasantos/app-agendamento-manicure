@@ -18,21 +18,28 @@ export function ServiceModal({ service, isOpen, onClose, onSuccess }: ServiceMod
   const [category, setCategory] = useState<Service["category"]>(service?.category || "alongamento");
   const [active, setActive] = useState(service ? service.active : true);
   const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState("");
 
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title || !price || !durationMinutes) return;
+    const numericPrice = Number(price);
+    const numericDuration = Number(durationMinutes);
+    if (!title.trim() || !Number.isFinite(numericPrice) || numericPrice < 0 || !Number.isInteger(numericDuration) || numericDuration <= 0) {
+      setError("Informe título, preço válido e duração maior que zero.");
+      return;
+    }
+    setError("");
     setIsLoading(true);
 
     try {
       await saveService({
         id: service?.id,
-        title,
-        description,
-        price: Number(price),
-        durationMinutes: Number(durationMinutes),
+        title: title.trim(),
+        description: description.trim(),
+        price: numericPrice,
+        durationMinutes: numericDuration,
         category,
         active
       });
@@ -41,6 +48,7 @@ export function ServiceModal({ service, isOpen, onClose, onSuccess }: ServiceMod
       onClose();
     } catch (err) {
       console.error("Erro ao salvar serviço:", err);
+      setError(err instanceof Error ? err.message : "Erro ao salvar procedimento. Tente novamente.");
       setIsLoading(false);
     }
   };
@@ -48,6 +56,7 @@ export function ServiceModal({ service, isOpen, onClose, onSuccess }: ServiceMod
   const handleDelete = async () => {
     if (!service?.id) return;
     if (!confirm("Deseja realmente excluir este serviço do catálogo?")) return;
+    setError("");
     setIsLoading(true);
     try {
       await deleteService(service.id);
@@ -56,6 +65,7 @@ export function ServiceModal({ service, isOpen, onClose, onSuccess }: ServiceMod
       onClose();
     } catch (err) {
       console.error("Erro ao excluir serviço:", err);
+      setError(err instanceof Error ? err.message : "Erro ao excluir procedimento. Tente novamente.");
       setIsLoading(false);
     }
   };
@@ -88,6 +98,12 @@ export function ServiceModal({ service, isOpen, onClose, onSuccess }: ServiceMod
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {error && (
+          <p role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+            {error}
+          </p>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>

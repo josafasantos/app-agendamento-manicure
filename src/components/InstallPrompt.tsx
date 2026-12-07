@@ -19,6 +19,7 @@ export function InstallPrompt() {
   const [isStandalone, setIsStandalone] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
   const [showIOSModal, setShowIOSModal] = useState(false);
+  const [showFallbackModal, setShowFallbackModal] = useState(false);
 
   useEffect(() => {
     // 1. Verifica se já está rodando instalado como App independente
@@ -101,16 +102,25 @@ export function InstallPrompt() {
         console.warn("Aviso ao abrir prompt de instalação:", err);
       }
     } else {
-      // Se ainda não foi capturado (ex: em carregamento inicial ou navegador compatível),
-      // aguardamos brevemente e tentamos novamente de forma silenciosa
+      // Se ainda não foi capturado (ex: carregamento inicial ou navegador sem suporte nativo),
+      // aguardamos brevemente e, se não houver prompt nativo, mostramos instrução manual.
       setTimeout(async () => {
         const retryPrompt = window.__pwaInstallPrompt;
         if (retryPrompt) {
           try {
             await retryPrompt.prompt();
+            const choice = await retryPrompt.userChoice;
+            if (choice.outcome === "accepted") {
+              setDeferredPrompt(null);
+              window.__pwaInstallPrompt = null;
+              setIsStandalone(true);
+            }
           } catch (e) {
             console.warn("Retry prompt warning:", e);
+            setShowFallbackModal(true);
           }
+        } else {
+          setShowFallbackModal(true);
         }
       }, 300);
     }
@@ -189,6 +199,50 @@ export function InstallPrompt() {
 
             <button
               onClick={() => setShowIOSModal(false)}
+              className="w-full py-2.5 bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold rounded-xl transition-all shadow-sm"
+            >
+              Entendi
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Modal fallback para navegadores sem prompt programático */}
+      {showFallbackModal && !isIOS && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200"
+          onClick={() => setShowFallbackModal(false)}
+        >
+          <div
+            className="bg-white rounded-3xl p-6 max-w-sm w-full shadow-2xl space-y-4 border border-rose-100"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-9 h-9 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center">
+                  <Smartphone className="w-5 h-5" />
+                </div>
+                <h3 className="font-bold text-base text-slate-900">Instalar Aplicativo</h3>
+              </div>
+              <button
+                onClick={() => setShowFallbackModal(false)}
+                className="p-1 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Seu navegador não liberou a instalação automática neste momento. Você pode instalar manualmente pelo menu do navegador:
+            </p>
+
+            <div className="bg-rose-50/60 p-4 rounded-2xl space-y-2 text-xs text-slate-800 border border-rose-100">
+              <p>1. Abra o menu do navegador (ícone de três pontinhos ou barra de endereço).</p>
+              <p>2. Selecione <strong>Instalar aplicativo</strong> ou <strong>Adicionar à tela inicial</strong>.</p>
+            </div>
+
+            <button
+              onClick={() => setShowFallbackModal(false)}
               className="w-full py-2.5 bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold rounded-xl transition-all shadow-sm"
             >
               Entendi

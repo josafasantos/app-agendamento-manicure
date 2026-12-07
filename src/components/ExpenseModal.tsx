@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { DollarSign, X, Calendar, Tag, Loader2 } from "lucide-react";
+import { studioDate } from "../lib/scheduling";
 import { addTransaction } from "../services/firestoreService";
 
 interface ExpenseModalProps {
@@ -13,30 +14,39 @@ export function ExpenseModal({ isOpen, onClose, onSuccess }: ExpenseModalProps) 
   const [amount, setAmount] = useState("");
   const [category, setCategory] = useState<"insumo" | "produto" | "outro">("insumo");
   const [paymentMethod, setPaymentMethod] = useState<"pix" | "cartao" | "dinheiro">("pix");
-  const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
+  const [date, setDate] = useState(studioDate());
   const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState("");
 
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!amount || !description) return;
+    const numericAmount = Number(amount);
+    if (!description.trim() || !Number.isFinite(numericAmount) || numericAmount <= 0) {
+      setError("Informe uma descrição e um valor maior que zero.");
+      return;
+    }
+    setError("");
     setIsLoading(true);
 
     try {
       await addTransaction({
         date,
         type: "expense",
-        amount: Number(amount),
+        amount: numericAmount,
         category,
         paymentMethod,
-        description
+        description: description.trim()
       });
+      setDescription("");
+      setAmount("");
       setIsLoading(false);
       onSuccess();
       onClose();
     } catch (err) {
       console.error("Erro ao salvar despesa:", err);
+      setError(err instanceof Error ? err.message : "Erro ao lançar despesa. Tente novamente.");
       setIsLoading(false);
     }
   };
@@ -68,6 +78,12 @@ export function ExpenseModal({ isOpen, onClose, onSuccess }: ExpenseModalProps) 
           </button>
         </div>
 
+        {error && (
+          <p role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+            {error}
+          </p>
+        )}
+
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">Descrição do Gasto</label>
@@ -87,6 +103,7 @@ export function ExpenseModal({ isOpen, onClose, onSuccess }: ExpenseModalProps) 
               <input
                 type="number"
                 step="0.01"
+                min="0.01"
                 required
                 placeholder="0,00"
                 value={amount}

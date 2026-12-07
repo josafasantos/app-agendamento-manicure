@@ -6,10 +6,11 @@ import {
   query,
   where,
   orderBy,
-  updateDoc,
   deleteDoc,
-  serverTimestamp
+  getDoc
 } from "firebase/firestore";
+import { httpsCallable } from "firebase/functions";
+import { functions } from "../lib/firebase";
 import { db } from "../lib/firebase";
 import type {
   Service,
@@ -19,64 +20,8 @@ import type {
   Transaction
 } from "../types";
 
-export const DEFAULT_SETTINGS: StudioSettings = {
-  ownerName: "Valquiria Brombini",
-  studioName: "Espaço Val Brombini",
-  phone: "11999999999",
-  address: "Rua das Flores, 123 - Centro",
-  workDays: [1, 2, 3, 4, 5, 6], // Segunda a Sábado
-  dayStartTime: "08:00",
-  dayEndTime: "19:00",
-  lunchStart: "12:00",
-  lunchEnd: "13:00",
-  bufferMinutes: 10,
-  cancelLimitHours: 12,
-  maintenanceCycleDays: 20
-};
-
-export const INITIAL_SERVICES: Omit<Service, "id">[] = [
-  {
-    title: "Alongamento em Fibra de Vidro",
-    description: "Aplicação completa com cutilagem e esmaltação básica",
-    price: 160,
-    durationMinutes: 120,
-    category: "alongamento",
-    active: true
-  },
-  {
-    title: "Manutenção de Alongamento (Gel/Fibra)",
-    description: "Nivelamento, troca de formato e esmaltação",
-    price: 110,
-    durationMinutes: 90,
-    category: "manutencao",
-    active: true
-  },
-  {
-    title: "Banho de Gel na Unha Natural",
-    description: "Fortalecimento com camada protetora de gel",
-    price: 90,
-    durationMinutes: 75,
-    category: "natural",
-    active: true
-  },
-  {
-    title: "Cutilagem & Esmaltação Tradicional (Mão)",
-    description: "Cuidado clássico completo com hidratação",
-    price: 45,
-    durationMinutes: 45,
-    category: "natural",
-    active: true
-  },
-  {
-    title: "Nail Art / Francesinha Especial",
-    description: "Decoração artística manual ou encapsulada",
-    price: 25,
-    durationMinutes: 20,
-    category: "adicional",
-    active: true
-  }
-];
-
+export { DEFAULT_SETTINGS } from "../lib/defaults";
+import { DEFAULT_SETTINGS } from "../lib/defaults";
 // ==========================================
 // 1. SERVIÇOS
 // ==========================================
@@ -85,17 +30,11 @@ export function subscribeServices(callback: (services: Service[]) => void) {
   return onSnapshot(
     colRef,
     (snapshot) => {
-      if (snapshot.empty) {
-        callback(INITIAL_SERVICES.map((s, idx) => ({ id: `serv-${idx + 1}`, ...s })));
-      } else {
-        const list: Service[] = [];
-        snapshot.forEach((d) => list.push({ id: d.id, ...d.data() } as Service));
-        callback(list);
-      }
+      callback(snapshot.docs.map(d => ({ ...d.data(), id: d.id } as Service)));
     },
     (err) => {
-      console.warn("Erro ao ouvir serviços do Firestore (usando fallback local):", err);
-      callback(INITIAL_SERVICES.map((s, idx) => ({ id: `serv-${idx + 1}`, ...s })));
+      console.warn("Erro ao carregar catálogo:", err);
+      callback([]);
     }
   );
 }
@@ -138,7 +77,8 @@ export async function updateSettings(settings: StudioSettings) {
 // ==========================================
 export function subscribeAppointments(
   selectedDate: string | null,
-  callback: (appointments: Appointment[]) => void
+  callback: (appointments: Appointment[]) => void,
+  onError: (error: Error) => void
 ) {
   const colRef = collection(db, "appointments");
   let q = query(colRef, orderBy("startTime", "asc"));
@@ -154,86 +94,37 @@ export function subscribeAppointments(
       callback(list);
     },
     (err) => {
-      console.warn("Erro ao ouvir agendamentos (usando dados locais):", err);
-      callback([]);
+      onError(err);
     }
   );
 }
 
-export async function createAppointment(
-  data: Omit<Appointment, "id" | "createdAt" | "status">
-): Promise<string> {
-  const slotDocId = `${data.date}_${data.startTime.replace(":", "-")}`;
-  const slotRef = doc(db, "appointments", slotDocId);
-
-  const appointment: Appointment = {
-    ...data,
-    id: slotDocId,
-    status: "confirmed",
-    createdAt: new Date().toISOString()
-  };
-
-  // 1. Grava o agendamento no Firestore
-  await setDoc(slotRef, appointment);
-
-  // 2. Atualiza a ficha da cliente de forma não-bloqueante
-  try {
-    const normalizedPhone = data.clientPhone.replace(/\D/g, "");
-    if (normalizedPhone) {
-      const clientRef = doc(db, "clients", normalizedPhone);
-      await setDoc(
-        clientRef,
-        {
-          id: normalizedPhone,
-          name: data.clientName,
-          phone: normalizedPhone,
-          lastVisitDate: data.date,
-          updatedAt: serverTimestamp()
-        },
-        { merge: true }
-      );
-    }
-  } catch (err) {
-    console.warn("Aviso ao atualizar ficha da cliente:", err);
-  }
-
-  return slotDocId;
+export async function getStaffRole(uid: string): Promise<"owner" | "staff" | null> {
+  const snapshot = await getDoc(doc(db, "staff", uid));
+  const access = snapshot.data();
+  return access?.active === true && ["owner", "staff"].includes(access.role) ? access.role : null;
 }
 
-export async function updateAppointmentStatus(
-  id: string,
-  status: Appointment["status"],
-  paymentMethod?: "pix" | "cartao" | "dinheiro"
-) {
-  const docRef = doc(db, "appointments", id);
-  const updateData: Partial<Appointment> = { status };
-  if (paymentMethod) {
-    updateData.paymentMethod = paymentMethod;
-  }
-  await updateDoc(docRef, updateData);
+export async function fetchAvailableSlots(date: string, serviceId: string): Promise<string[]> {
+  const result = await httpsCallable<{ date: string; serviceId: string }, string[]>(functions, "getAvailableSlots")({ date, serviceId });
+  return result.data;
 }
 
-export async function completeAppointmentWithPayment(
-  appointment: Appointment,
-  paymentMethod: "pix" | "cartao" | "dinheiro"
-) {
-  // 1. Atualiza agendamento para completed
-  await updateAppointmentStatus(appointment.id, "completed", paymentMethod);
+export async function createAppointment(data: Omit<Appointment, "id" | "createdAt" | "status">): Promise<string> {
+  const result = await httpsCallable<typeof data, string>(functions, "createBooking")(data);
+  return result.data;
+}
 
-  // 2. Lança automaticamente entrada no caixa
-  const transCol = collection(db, "transactions");
-  const transDoc = doc(transCol);
-  const transaction: Transaction = {
-    id: transDoc.id,
-    appointmentId: appointment.id,
-    date: appointment.date,
-    type: "income",
-    amount: appointment.totalPrice,
-    category: "servico",
-    paymentMethod,
-    description: `${appointment.serviceTitle} - ${appointment.clientName}`
-  };
-  await setDoc(transDoc, transaction);
+export async function updateAppointmentStatus(id: string, status: Appointment["status"]) {
+  await httpsCallable(functions, "setBookingStatus")({ id, status });
+}
+
+export async function completeAppointmentWithPayment(appointment: Appointment, paymentMethod: "pix" | "cartao" | "dinheiro") {
+  await httpsCallable(functions, "completeBooking")({ id: appointment.id, paymentMethod });
+}
+
+export async function createStaffAccess(email: string, password: string, name: string) {
+  await httpsCallable(functions, "createStaff")({ email, password, name });
 }
 
 // ==========================================
@@ -263,9 +154,14 @@ export async function updateClientProfile(id: string, profile: Partial<ClientPro
 // ==========================================
 // 5. TRANSAÇÕES / FINANCEIRO
 // ==========================================
-export function subscribeTransactions(callback: (transactions: Transaction[]) => void) {
+export function subscribeTransactions(
+  callback: (transactions: Transaction[]) => void,
+  sinceDate?: string
+) {
   const colRef = collection(db, "transactions");
-  const q = query(colRef, orderBy("date", "desc"));
+  const q = sinceDate
+    ? query(colRef, where("date", ">=", sinceDate), orderBy("date", "desc"))
+    : query(colRef, orderBy("date", "desc"));
   return onSnapshot(
     q,
     (snapshot) => {

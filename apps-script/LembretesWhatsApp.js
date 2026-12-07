@@ -1,267 +1,247 @@
 /**
- * ============================================================================
- * ESPAÇO VAL BROMBINI - AUTOMAÇÃO DE LEMBRETES DE AGENDAMENTO (WHATSAPP)
- * ============================================================================
- * 
- * Este script roda nos servidores gratuitos do Google (Google Apps Script).
- * Ele é acionado automaticamente todos os dias às 18:00 (ou horário de sua escolha).
- * 
- * O que ele faz:
- * 1. Calcula a data do dia seguinte (D+1).
- * 2. Consulta o banco Firestore do Firebase e busca os agendamentos confirmados.
- * 3. Monta uma mensagem amigável e personalizada com nome, horário, procedimento e endereço.
- * 4. Dispara a mensagem no WhatsApp da cliente via Meta WhatsApp Cloud API (Oficial e Gratuita).
- * 5. Marca no Firebase que o lembrete foi enviado (evitando duplicações).
+ * Lembretes D+1: Apps Script -> Firestore privado -> WhatsApp Cloud API.
+ * Execute simularLembretesDeAmanha antes de ativar o acionador diário.
+ * Uma resposta aceita pela Meta não confirma entrega; entrega exige webhook.
  */
-
-// ============================================================================
-// CONFIGURAÇÕES GERAIS (Preencha nas 'Propriedades do Script' ou abaixo)
-// ============================================================================
 const CONFIG = {
-  // ID do seu projeto no Firebase (já configurado para o estúdio)
-  FIREBASE_PROJECT_ID: "studio-nails-josafa",
-  
-  // Dados do seu Estúdio
-  STUDIO_NAME: "Espaço Val Brombini",
-  OWNER_NAME: "Valquiria Brombini",
-  STUDIO_ADDRESS: "Rua das Flores, 123 - Centro",
-  
-  // Configurações da Meta WhatsApp Cloud API
-  // (Obtidas gratuitamente em developers.facebook.com > WhatsApp > API Setup)
-  META_PHONE_NUMBER_ID: "1489500727573945",
-  META_ACCESS_TOKEN: "EAAQFP4YDatEBTEvM93rrpoIgI5dafYROXl5girfk5c7GKCpSKyclvyeW71cMvcZCca1JNkLaaIC5ZAHoLDLNrs5hanRvicWOThZBDQpQRoSccrs9DIMING99CTiMAcSZAAqh2rzvm2rohNGNA400wrp9wdU1OF8hD40YZAQgpHGsAbCEkVfQmR3XZBrq0I0oqxoYJhZBmaLUxltGBhhPS6ZCPkzTwJ169xZAUJ6SbjYkuZAfvEz0gpkisUTLucgNYZBI2Kc91IN3wc45cP1uUyYVcpsMKmZAMZAkZD",
-  
-  // Fuso horário
+  FIREBASE_PROJECT_ID: PropertiesService.getScriptProperties().getProperty("FIREBASE_PROJECT_ID") || "studio-nails-josafa",
+  META_PHONE_NUMBER_ID: PropertiesService.getScriptProperties().getProperty("META_PHONE_NUMBER_ID"),
+  META_ACCESS_TOKEN: PropertiesService.getScriptProperties().getProperty("META_ACCESS_TOKEN"),
+  META_API_VERSION: PropertiesService.getScriptProperties().getProperty("META_API_VERSION"),
+  META_TEMPLATE_NAME: PropertiesService.getScriptProperties().getProperty("META_TEMPLATE_NAME"),
   TIMEZONE: "America/Sao_Paulo"
 };
 
-/**
- * ============================================================================
- * 1. FUNÇÃO PRINCIPAL: DISPARAR LEMBRETES DE AMANHÃ
- * ============================================================================
- * Configure esta função no 'Relógio de Acionadores' (Triggers) para rodar
- * diariamente entre 18:00 e 19:00.
- */
+function validarConfiguracaoMeta() {
+  if (!CONFIG.META_ACCESS_TOKEN || !/^\d+$/.test(CONFIG.META_PHONE_NUMBER_ID || "") ||
+      !/^v\d+\.\d+$/.test(CONFIG.META_API_VERSION || "")) {
+    throw new Error("Configure META_ACCESS_TOKEN, META_PHONE_NUMBER_ID e META_API_VERSION nas propriedades do script.");
+  }
+  if (!/^[a-z0-9_]+$/.test(CONFIG.META_TEMPLATE_NAME || "")) {
+    throw new Error("Configure META_TEMPLATE_NAME com o nome exato do template aprovado em pt_BR.");
+  }
+}
+
+function normalizarTelefone(telefone) {
+  let numero = String(telefone || "").replace(/\D/g, "");
+  if (numero.length === 10 || numero.length === 11) numero = "55" + numero;
+  if (!/^55[1-9]\d\d{8,9}$/.test(numero)) throw new Error("WhatsApp inválido: informe DDD e telefone brasileiro.");
+  return numero;
+}
+
+function datasDeAmanha(agora) {
+  // Soma dias civis do estúdio sem depender do fuso configurado no editor.
+  const hoje = Utilities.formatDate(agora || new Date(), CONFIG.TIMEZONE, "yyyy-MM-dd");
+  const amanha = new Date(hoje + "T12:00:00Z");
+  amanha.setUTCDate(amanha.getUTCDate() + 1);
+  return {
+    iso: Utilities.formatDate(amanha, CONFIG.TIMEZONE, "yyyy-MM-dd"),
+    formatada: Utilities.formatDate(amanha, CONFIG.TIMEZONE, "dd/MM/yyyy")
+  };
+}
+
+function firestoreUrl() {
+  if (!/^[a-z][a-z0-9-]+$/.test(CONFIG.FIREBASE_PROJECT_ID)) throw new Error("Projeto Firebase inválido.");
+  return `https://firestore.googleapis.com/v1/projects/${CONFIG.FIREBASE_PROJECT_ID}/databases/(default)/documents`;
+}
+
+function requisicaoFirestore(url, options) {
+  const response = UrlFetchApp.fetch(url, Object.assign({}, options, {
+    headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() },
+    contentType: "application/json",
+    muteHttpExceptions: true
+  }));
+  if (response.getResponseCode() !== 200) {
+    const erro = new Error("Firestore HTTP " + response.getResponseCode() + ". Confira o projeto, os escopos e as permissões IAM da conta executora.");
+    erro.httpStatus = response.getResponseCode();
+    try { erro.apiStatus = JSON.parse(response.getContentText()).error.status; } catch (_) { /* Non-JSON gateway response. */ }
+    throw erro;
+  }
+  return JSON.parse(response.getContentText());
+}
+
+function lerDadosEstudio() {
+  const document = requisicaoFirestore(firestoreUrl() + "/settings/business", { method: "get" });
+  const fields = document.fields || {};
+  const studioName = fields.studioName && fields.studioName.stringValue;
+  const address = fields.address && fields.address.stringValue;
+  if (!studioName || !address) throw new Error("Preencha nome e endereço em settings/business antes de enviar lembretes.");
+  return { studioName, address };
+}
+
+function buscarAgendamentosDoFirestore(dataFiltro) {
+  const results = requisicaoFirestore(firestoreUrl() + ":runQuery", {
+    method: "post",
+    payload: JSON.stringify({ structuredQuery: {
+      from: [{ collectionId: "appointments" }],
+      where: { fieldFilter: { field: { fieldPath: "date" }, op: "EQUAL", value: { stringValue: dataFiltro } } }
+    } })
+  });
+  if (!Array.isArray(results)) throw new Error("Resposta inesperada ao consultar a agenda.");
+  return results.filter(item => item.document).map(item => {
+    const document = item.document;
+    const f = document.fields || {};
+    return {
+      id: document.name.split("/").pop(), docPath: document.name, updateTime: document.updateTime,
+      clientName: f.clientName ? f.clientName.stringValue : "Cliente",
+      clientPhone: f.clientPhone ? f.clientPhone.stringValue : "",
+      startTime: f.startTime ? f.startTime.stringValue : "",
+      serviceTitle: f.serviceTitle ? f.serviceTitle.stringValue : "Atendimento",
+      serviceId: f.serviceId ? f.serviceId.stringValue : "",
+      status: f.status ? f.status.stringValue : "pending",
+      reminderSent: !!(f.reminderSent && f.reminderSent.booleanValue),
+      reminderState: f.reminderState ? f.reminderState.stringValue : ""
+    };
+  });
+}
+
+function lembreteElegivel(item) {
+  return item.status === "confirmed" && item.serviceId !== "bloqueio" && !item.reminderSent &&
+    !["processing", "accepted", "review"].includes(item.reminderState);
+}
+
+function atualizarLembrete(docPath, fields, updateTime) {
+  const prefix = `projects/${CONFIG.FIREBASE_PROJECT_ID}/databases/(default)/documents/appointments/`;
+  if (!docPath.startsWith(prefix) || docPath.slice(prefix.length).includes("/")) throw new Error("Documento de agendamento inválido.");
+  const result = requisicaoFirestore(firestoreUrl() + ":commit", {
+    method: "post", payload: JSON.stringify({ writes: [{
+      update: { name: docPath, fields },
+      updateMask: { fieldPaths: Object.keys(fields) },
+      currentDocument: updateTime ? { updateTime } : { exists: true }
+    }] })
+  });
+  if (!result.writeResults || !result.writeResults[0]?.updateTime) throw new Error("Firestore não confirmou a gravação do lembrete.");
+  return result.writeResults[0];
+}
+
+function reservarTentativaLembrete(item) {
+  if (!item.updateTime) throw new Error("A consulta não retornou a versão do agendamento.");
+  try {
+    const result = atualizarLembrete(item.docPath, {
+      reminderState: { stringValue: "processing" },
+      reminderAttemptAt: { stringValue: new Date().toISOString() }
+    }, item.updateTime);
+    if (!result.updateTime) throw new Error("Firestore não confirmou a versão da tentativa.");
+    return result.updateTime;
+  } catch (error) {
+    // Another worker or the admin changed the appointment since the query.
+    if ([404, 409, 412].includes(error.httpStatus) || error.apiStatus === "FAILED_PRECONDITION") {
+      Logger.log("Agendamento alterado; tentativa ignorada: " + item.id);
+      return null;
+    }
+    throw error;
+  }
+}
+
+function enviarMensagemWhatsAppMeta(telefoneComDDD, texto, templateParameters) {
+  validarConfiguracaoMeta();
+  const numero = normalizarTelefone(telefoneComDDD);
+  const payload = { messaging_product: "whatsapp", recipient_type: "individual", to: numero };
+  if (templateParameters) {
+    if (!Array.isArray(templateParameters) || templateParameters.length !== 5 ||
+        templateParameters.some(value => typeof value !== "string" || !value.trim())) {
+      throw new Error("O template de lembrete precisa de cinco parâmetros de texto não vazios.");
+    }
+    payload.type = "template";
+    payload.template = {
+      name: CONFIG.META_TEMPLATE_NAME, language: { code: "pt_BR" },
+      components: [{ type: "body", parameters: templateParameters.map(value => ({ type: "text", text: value })) }]
+    };
+  } else {
+    payload.type = "text";
+    payload.text = { preview_url: false, body: texto };
+  }
+  const response = UrlFetchApp.fetch(`https://graph.facebook.com/${CONFIG.META_API_VERSION}/${CONFIG.META_PHONE_NUMBER_ID}/messages`, {
+    method: "post", contentType: "application/json", headers: { Authorization: "Bearer " + CONFIG.META_ACCESS_TOKEN },
+    payload: JSON.stringify(payload), muteHttpExceptions: true
+  });
+  const status = response.getResponseCode();
+  const body = JSON.parse(response.getContentText());
+  if (status >= 200 && status < 300 && body.messages && typeof body.messages[0]?.id === "string" && body.messages[0].id) {
+    return { accepted: true, messageId: body.messages[0].id };
+  }
+  if (status >= 400 && status < 500 && body.error) {
+    Logger.log(`Meta rejeitou a tentativa: HTTP ${status}, código ${body.error.code || "desconhecido"}.`);
+    return { accepted: false, errorCode: body.error.code || status };
+  }
+  // Do not blindly retry when the provider response is inconclusive.
+  throw new Error("Resposta inconclusiva da Meta. Confira o envio antes de tentar novamente.");
+}
+
+function marcarLembreteEnviadoNoFirestore(docPath, messageId, updateTime) {
+  return atualizarLembrete(docPath, {
+    reminderSent: { booleanValue: true }, reminderState: { stringValue: "accepted" },
+    reminderMessageId: { stringValue: messageId }, reminderSentAt: { stringValue: new Date().toISOString() }
+  }, updateTime);
+}
+
 function dispararLembretesDeAmanha() {
-  const agora = new Date();
-  
-  // Calcula o dia de amanhã
-  const amanha = new Date(agora);
-  amanha.setDate(agora.getDate() + 1);
-  const dataAmanhaStr = Utilities.formatDate(amanha, CONFIG.TIMEZONE, "yyyy-MM-dd");
-  const dataAmanhaFormatada = Utilities.formatDate(amanha, CONFIG.TIMEZONE, "dd/MM/yyyy");
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) { Logger.log("Outra execução já está em andamento."); return; }
+  try { return executarLembretesDeAmanha(); }
+  finally { lock.releaseLock(); }
+}
 
-  Logger.log(">>> [Início] Buscando agendamentos para a data: " + dataAmanhaStr);
-
-  const agendamentos = buscarAgendamentosDoFirestore(dataAmanhaStr);
-  Logger.log(`>>> Encontrados ${agendamentos.length} agendamentos para amanhã.`);
-
-  let totalEnviados = 0;
-  let totalIgnorados = 0;
-  let totalErros = 0;
-
-  for (const item of agendamentos) {
-    const { id, docPath, clientName, clientPhone, startTime, serviceTitle, status, reminderSent } = item;
-
-    // Apenas agendamentos confirmados que ainda não receberam lembrete
-    if (status !== "confirmed") {
-      Logger.log(`- Ignorado: ${clientName} (Status: ${status})`);
-      totalIgnorados++;
-      continue;
+function executarLembretesDeAmanha() {
+  validarConfiguracaoMeta();
+  const inicio = Date.now();
+  const datas = datasDeAmanha();
+  const studio = lerDadosEstudio();
+  const appointments = buscarAgendamentosDoFirestore(datas.iso);
+  const resumo = { data: datas.iso, aceitos: 0, ignorados: 0, erros: 0 };
+  for (const item of appointments) {
+    if (Date.now() - inicio > 240000) { Logger.log("Limite preventivo de execução. Existem registros ainda não processados."); break; }
+    if (!lembreteElegivel(item)) { resumo.ignorados++; continue; }
+    // Validate locally before recording a claim, so invalid data cannot strand it.
+    let phone;
+    try { phone = normalizarTelefone(item.clientPhone); }
+    catch (_) { resumo.erros++; Logger.log("Telefone inválido no agendamento " + item.id); continue; }
+    const parameters = [item.clientName, datas.formatada, item.startTime, item.serviceTitle, studio.address];
+    if (parameters.some(value => typeof value !== "string" || !value.trim())) {
+      resumo.erros++; Logger.log("Dados incompletos no agendamento " + item.id); continue;
     }
-
-    if (reminderSent) {
-      Logger.log(`- Ignorado: ${clientName} (Lembrete já havia sido enviado anteriormente).`);
-      totalIgnorados++;
-      continue;
+    const version = reservarTentativaLembrete(item);
+    if (!version) { resumo.ignorados++; continue; }
+    try {
+      const result = enviarMensagemWhatsAppMeta(phone, "", parameters);
+      if (result.accepted) {
+        resumo.aceitos++;
+        Logger.log("Meta aceitou agendamento " + item.id + "; messageId=" + result.messageId + ". Entrega ainda não confirmada.");
+        marcarLembreteEnviadoNoFirestore(item.docPath, result.messageId, version);
+        Logger.log("Aceite registrado no Firestore para agendamento " + item.id + ".");
+      } else {
+        atualizarLembrete(item.docPath, { reminderState: { stringValue: "failed" }, reminderErrorCode: { stringValue: String(result.errorCode) } }, version);
+        resumo.erros++;
+        // Account/token errors require intervention instead of repeating for every customer.
+        if ([130497, 131031, 190, 200].includes(result.errorCode)) break;
+      }
+    } catch (error) {
+      // Persisted processing state prevents an automatic resend after an uncertain outcome.
+      Logger.log("Revisão manual necessária no agendamento " + item.id + ": " + error.message);
+      resumo.erros++;
+      throw error;
     }
-
-    const telefoneLimpo = String(clientPhone || "").replace(/\D/g, "");
-    if (telefoneLimpo.length < 10) {
-      Logger.log(`- Erro: Telefone inválido para ${clientName}: ${clientPhone}`);
-      totalErros++;
-      continue;
-    }
-
-    // Mensagem cordial e humanizada
-    const mensagemTexto = 
-      `Olá, ${clientName}! 💅 Tudo bem?\n\n` +
-      `Passando para lembrar do seu horário amanhã (*${dataAmanhaFormatada}*) às *${startTime}* no *${CONFIG.STUDIO_NAME}*.\n\n` +
-      `🌸 *Procedimento:* ${serviceTitle}\n` +
-      `📍 *Endereço:* ${CONFIG.STUDIO_ADDRESS}\n\n` +
-      `Poderia confirmar sua presença respondendo com um *Sim* por favor? Te esperamos com carinho! 😊`;
-
-    Logger.log(`>>> Enviando mensagem para ${clientName} (${telefoneLimpo})...`);
-
-    const envioSucesso = enviarMensagemWhatsAppMeta(telefoneLimpo, mensagemTexto);
-
-    if (envioSucesso) {
-      marcarLembreteEnviadoNoFirestore(docPath);
-      totalEnviados++;
-      Logger.log(`✓ Lembrete enviado com sucesso para ${clientName}!`);
-    } else {
-      totalErros++;
-      Logger.log(`✕ Falha ao enviar para ${clientName}.`);
-    }
-
-    // Intervalo de segurança de 1.5 segundo entre envios
     Utilities.sleep(1500);
   }
-
-  Logger.log(`>>> [Fim] Resumo: ${totalEnviados} enviados, ${totalIgnorados} ignorados, ${totalErros} erros.`);
+  Logger.log(JSON.stringify(resumo));
+  return resumo;
 }
 
-/**
- * ============================================================================
- * 2. CONSULTAR AGENDAMENTOS NO FIRESTORE (REST API)
- * ============================================================================
- */
-function buscarAgendamentosDoFirestore(dataFiltro) {
-  // A coleção 'appointments' é pública para leitura no firestore.rules
-  const url = `https://firestore.googleapis.com/v1/projects/${CONFIG.FIREBASE_PROJECT_ID}/databases/(default)/documents/appointments`;
-  
-  try {
-    const res = UrlFetchApp.fetch(url, {
-      method: "get",
-      muteHttpExceptions: true
-    });
-
-    if (res.getResponseCode() !== 200) {
-      Logger.log("Erro ao consultar Firestore: " + res.getContentText());
-      return [];
-    }
-
-    const json = JSON.parse(res.getContentText());
-    if (!json.documents || !Array.isArray(json.documents)) {
-      return [];
-    }
-
-    const lista = [];
-
-    for (const doc of json.documents) {
-      const f = doc.fields || {};
-      const date = f.date ? f.date.stringValue : "";
-
-      if (date === dataFiltro) {
-        lista.push({
-          id: doc.name.split("/").pop(),
-          docPath: doc.name,
-          clientName: f.clientName ? f.clientName.stringValue : "Cliente",
-          clientPhone: f.clientPhone ? f.clientPhone.stringValue : "",
-          startTime: f.startTime ? f.startTime.stringValue : "00:00",
-          serviceTitle: f.serviceTitle ? f.serviceTitle.stringValue : "Atendimento",
-          status: f.status ? f.status.stringValue : "pending",
-          reminderSent: f.reminderSent ? f.reminderSent.booleanValue : false
-        });
-      }
-    }
-
-    return lista;
-  } catch (e) {
-    Logger.log("Exceção ao buscar do Firestore: " + e.message);
-    return [];
-  }
+/** Read-only check: no messages and no database writes. */
+function simularLembretesDeAmanha() {
+  const datas = datasDeAmanha();
+  lerDadosEstudio();
+  const items = buscarAgendamentosDoFirestore(datas.iso);
+  const resumo = { data: datas.iso, encontrados: items.length, elegiveis: items.filter(lembreteElegivel).length };
+  Logger.log(JSON.stringify(resumo));
+  return resumo;
 }
 
-/**
- * ============================================================================
- * 3. DISPARAR MENSAGEM VIA META WHATSAPP CLOUD API (OFICIAL)
- * ============================================================================
- */
-function enviarMensagemWhatsAppMeta(telefoneComDDD, texto) {
-  // Se ainda estiver com credenciais padrão em teste, apenas simula
-  if (CONFIG.META_PHONE_NUMBER_ID === "SEU_PHONE_NUMBER_ID_DA_META") {
-    Logger.log("[SIMULAÇÃO] Token da Meta não configurado. Mensagem simulada com sucesso para: " + telefoneComDDD);
-    Logger.log("[Texto Simulador]: " + texto);
-    return true; // Retorna true para permitir testes de fluxo
-  }
-
-  const url = `https://graph.facebook.com/v19.0/${CONFIG.META_PHONE_NUMBER_ID}/messages`;
-  
-  // Garante DDI 55 do Brasil
-  let numeroDestino = telefoneComDDD;
-  if (!numeroDestino.startsWith("55")) {
-    numeroDestino = "55" + numeroDestino;
-  }
-
-  const payload = {
-    messaging_product: "whatsapp",
-    recipient_type: "individual",
-    to: numeroDestino,
-    type: "text",
-    text: {
-      preview_url: false,
-      body: texto
-    }
-  };
-
-  const options = {
-    method: "post",
-    contentType: "application/json",
-    headers: {
-      "Authorization": "Bearer " + CONFIG.META_ACCESS_TOKEN
-    },
-    payload: JSON.stringify(payload),
-    muteHttpExceptions: true
-  };
-
-  try {
-    const res = UrlFetchApp.fetch(url, options);
-    const code = res.getResponseCode();
-    if (code === 200 || code === 201) {
-      return true;
-    } else {
-      Logger.log(`Erro Meta API (${code}): ` + res.getContentText());
-      return false;
-    }
-  } catch (err) {
-    Logger.log("Exceção ao disparar Meta API: " + err.message);
-    return false;
-  }
-}
-
-/**
- * ============================================================================
- * 4. ATUALIZAR STATUS NO FIRESTORE (reminderSent = true)
- * ============================================================================
- */
-function marcarLembreteEnviadoNoFirestore(docFullName) {
-  const updateUrl = `https://firestore.googleapis.com/v1/${docFullName}?updateMask.fieldPaths=reminderSent&updateMask.fieldPaths=reminderSentAt`;
-  
-  const payload = {
-    fields: {
-      reminderSent: { booleanValue: true },
-      reminderSentAt: { stringValue: new Date().toISOString() }
-    }
-  };
-
-  try {
-    UrlFetchApp.fetch(updateUrl, {
-      method: "patch",
-      contentType: "application/json",
-      payload: JSON.stringify(payload),
-      muteHttpExceptions: true
-    });
-  } catch (e) {
-    Logger.log("Aviso ao atualizar reminderSent no Firestore: " + e.message);
-  }
-}
-
-/**
- * ============================================================================
- * 5. FUNÇÃO DE TESTE MANUAL
- * ============================================================================
- * Execute esta função diretamente pelo botão 'Executar' do Apps Script
- * para testar o envio com o seu próprio WhatsApp!
- */
+/** Explicit test send to TEST_PHONE, using the same approved reminder template. */
 function testarEnvioManual() {
-  const seuTelefoneComDDD = "11982187682"; // Telefone de teste do usuário
-  const mensagemTeste = 
-    `💅 *[TESTE] Espaço Val Brombini*\n` +
-    `Este é um disparo de teste da automação gratuita do Google Apps Script com WhatsApp!\n` +
-    `Data do teste: ${new Date().toLocaleString("pt-BR")}`;
-
-  Logger.log("Enviando teste para: " + seuTelefoneComDDD);
-  const ok = enviarMensagemWhatsAppMeta(seuTelefoneComDDD, mensagemTeste);
-  Logger.log("Resultado do teste: " + (ok ? "SUCESSO" : "FALHA"));
+  validarConfiguracaoMeta();
+  const phone = normalizarTelefone(PropertiesService.getScriptProperties().getProperty("TEST_PHONE"));
+  const result = enviarMensagemWhatsAppMeta(phone, "", ["Cliente de teste", datasDeAmanha().formatada, "14:00", "Teste de lembrete", "Endereço de teste"]);
+  Logger.log(result.accepted ? "Teste aceito pela Meta. Confira o recebimento e o status no painel." : "Teste rejeitado pela Meta. Código: " + result.errorCode);
+  return result;
 }

@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { calculateAvailableSlots } from "./scheduling";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { calculateAvailableSlots, endTimeFor, studioDate } from "./scheduling";
 import type { Appointment, StudioSettings } from "../types";
 
 const mockSettings: StudioSettings = {
@@ -18,6 +18,28 @@ const mockSettings: StudioSettings = {
 };
 
 describe("Scheduling - Cálculo de Horários Livres", () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-23T15:00:00Z")); });
+  afterEach(() => vi.useRealTimers());
+  it("respeita dias de trabalho, datas e horários passados", () => {
+    const base = {totalDuration:60, settings:mockSettings, appointments:[]};
+    expect(calculateAvailableSlots({...base, clientDate:"2026-11-29"})).toEqual([]);
+    expect(calculateAvailableSlots({...base, clientDate:"2026-11-22"})).toEqual([]);
+    expect(calculateAvailableSlots({...base, clientDate:"2026-11-23"})).not.toContain("08:00");
+    expect(calculateAvailableSlots({...base, clientDate:"2026-02-30"})).toEqual([]);
+    expect(calculateAvailableSlots({...base, clientDate:"2026-11-28", stepMinutes:0})).toEqual([]);
+  });
+  it("aplica o buffer antes e depois de atendimentos existentes", () => {
+    const slots = calculateAvailableSlots({clientDate:"2026-11-28", totalDuration:60, settings:mockSettings,
+      appointments:[{date:"2026-11-28",startTime:"14:00",endTime:"15:00",status:"confirmed"} as Appointment]});
+    expect(slots).not.toContain("13:00");
+    expect(slots).not.toContain("15:00");
+    expect(slots).toContain("15:30");
+  });
+  it("calcula o fim com o novo início e usa a data do estúdio", () => {
+    expect(endTimeFor("16:00",90)).toBe("17:30");
+    expect(() => endTimeFor("23:30",90)).toThrow();
+    expect(studioDate(new Date("2026-11-24T01:00:00Z"))).toBe("2026-11-23");
+  });
   it("deve retornar lista vazia se data for vazia ou duração for zero", () => {
     expect(calculateAvailableSlots({
       clientDate: "",
@@ -101,7 +123,8 @@ describe("Scheduling - Cálculo de Horários Livres", () => {
 
     // Horários da manhã e após as 16:00 continuam disponíveis
     expect(slots).toContain("09:00");
-    expect(slots).toContain("16:00");
+    expect(slots).not.toContain("16:00");
+    expect(slots).toContain("16:30");
   });
 
   it("deve liberar o horário se o agendamento conflitante estiver cancelado", () => {

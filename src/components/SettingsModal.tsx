@@ -19,28 +19,54 @@ export function SettingsModal({ settings, isOpen, onClose, onSuccess }: Settings
   const [dayEndTime, setDayEndTime] = useState(settings.dayEndTime);
   const [lunchStart, setLunchStart] = useState(settings.lunchStart || "12:00");
   const [lunchEnd, setLunchEnd] = useState(settings.lunchEnd || "13:00");
+  const [workDays, setWorkDays] = useState<number[]>(settings.workDays);
   const [bufferMinutes, setBufferMinutes] = useState(String(settings.bufferMinutes));
+  const [cancelLimitHours, setCancelLimitHours] = useState(String(settings.cancelLimitHours));
   const [maintenanceCycleDays, setMaintenanceCycleDays] = useState(String(settings.maintenanceCycleDays));
   const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState("");
 
   if (!isOpen) return null;
 
+  const weekDays = [
+    { value: 0, label: "Dom" },
+    { value: 1, label: "Seg" },
+    { value: 2, label: "Ter" },
+    { value: 3, label: "Qua" },
+    { value: 4, label: "Qui" },
+    { value: 5, label: "Sex" },
+    { value: 6, label: "Sáb" }
+  ];
+
+  const toggleWorkDay = (day: number) => {
+    setWorkDays((prev) =>
+      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day].sort((a, b) => a - b)
+    );
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (workDays.length === 0) {
+      setError("Selecione pelo menos um dia de atendimento na semana.");
+      return;
+    }
+    setError("");
     setIsSaving(true);
 
     try {
       await updateSettings({
         ...settings,
-        studioName,
-        ownerName,
+        studioName: studioName.trim(),
+        ownerName: ownerName.trim(),
         phone: phone.replace(/\D/g, ""),
-        address,
+        address: address.trim(),
+        workDays,
         dayStartTime,
         dayEndTime,
         lunchStart,
         lunchEnd,
         bufferMinutes: Number(bufferMinutes),
+        cancelLimitHours: Number(cancelLimitHours),
         maintenanceCycleDays: Number(maintenanceCycleDays)
       });
       setIsSaving(false);
@@ -48,6 +74,7 @@ export function SettingsModal({ settings, isOpen, onClose, onSuccess }: Settings
       onClose();
     } catch (err) {
       console.error("Erro ao salvar configurações:", err);
+      setError(err instanceof Error ? err.message : "Erro ao salvar configurações. Tente novamente.");
       setIsSaving(false);
     }
   };
@@ -78,6 +105,12 @@ export function SettingsModal({ settings, isOpen, onClose, onSuccess }: Settings
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {error && (
+          <p role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+            {error}
+          </p>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -196,11 +229,37 @@ export function SettingsModal({ settings, isOpen, onClose, onSuccess }: Settings
             </div>
           </div>
 
-          {/* Intervalo e Ciclo de Retorno */}
-          <div className="grid grid-cols-2 gap-3">
+          {/* Dias de Atendimento */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              Dias de Funcionamento
+            </label>
+            <div className="grid grid-cols-7 gap-1.5">
+              {weekDays.map((day) => {
+                const active = workDays.includes(day.value);
+                return (
+                  <button
+                    key={day.value}
+                    type="button"
+                    onClick={() => toggleWorkDay(day.value)}
+                    className={`py-2 rounded-lg text-xs font-bold border transition-all ${
+                      active
+                        ? "bg-rose-500 text-white border-rose-500 shadow-xs"
+                        : "bg-white text-slate-600 border-slate-200 hover:border-rose-200"
+                    }`}
+                  >
+                    {day.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Intervalo, Cancelamento e Ciclo de Retorno */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Intervalo entre Clientes (Minutos)
+                Intervalo (Min)
               </label>
               <input
                 type="number"
@@ -210,12 +269,27 @@ export function SettingsModal({ settings, isOpen, onClose, onSuccess }: Settings
                 onChange={(e) => setBufferMinutes(e.target.value)}
                 className="w-full p-2.5 rounded-xl border border-slate-200 text-sm"
               />
-              <span className="text-[10px] text-slate-400 block mt-0.5">Tempo para esterilizar materiais</span>
+              <span className="text-[10px] text-slate-400 block mt-0.5">Esterilização entre clientes</span>
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Ciclo de Manutenção (Dias)
+                Antecedência Cancel. (h)
+              </label>
+              <input
+                type="number"
+                min="0"
+                max="72"
+                value={cancelLimitHours}
+                onChange={(e) => setCancelLimitHours(e.target.value)}
+                className="w-full p-2.5 rounded-xl border border-slate-200 text-sm"
+              />
+              <span className="text-[10px] text-slate-400 block mt-0.5">Aviso mínimo</span>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Manutenção (Dias)
               </label>
               <input
                 type="number"
@@ -225,7 +299,7 @@ export function SettingsModal({ settings, isOpen, onClose, onSuccess }: Settings
                 onChange={(e) => setMaintenanceCycleDays(e.target.value)}
                 className="w-full p-2.5 rounded-xl border border-slate-200 text-sm"
               />
-              <span className="text-[10px] text-slate-400 block mt-0.5">Janela padrão de retorno (15 a 21d)</span>
+              <span className="text-[10px] text-slate-400 block mt-0.5">Ciclo padrão (15 a 21d)</span>
             </div>
           </div>
 
