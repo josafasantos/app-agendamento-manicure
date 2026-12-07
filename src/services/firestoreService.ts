@@ -81,16 +81,17 @@ export function subscribeAppointments(
   onError: (error: Error) => void
 ) {
   const colRef = collection(db, "appointments");
-  let q = query(colRef, orderBy("startTime", "asc"));
-  if (selectedDate) {
-    q = query(colRef, where("date", "==", selectedDate), orderBy("startTime", "asc"));
-  }
+  // Filtra por data sem orderBy composto para não depender de índice composto manual; ordena em memória.
+  const q = selectedDate
+    ? query(colRef, where("date", "==", selectedDate))
+    : query(colRef, orderBy("startTime", "asc"));
 
   return onSnapshot(
     q,
     (snapshot) => {
       const list: Appointment[] = [];
       snapshot.forEach((d) => list.push({ id: d.id, ...d.data() } as Appointment));
+      list.sort((a, b) => a.startTime.localeCompare(b.startTime));
       callback(list);
     },
     (err) => {
