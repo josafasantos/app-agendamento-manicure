@@ -66,6 +66,7 @@ describe("WhatsApp Cloud API helpers", () => {
       phoneNumberId: "123456789",
       apiVersion: "v22.0",
       templateName: "lembrete_agendamento",
+      templateLanguage: "pt_BR",
       verifyToken: "verify"
     };
     const okFetch = vi.fn().mockResolvedValue({
@@ -85,7 +86,7 @@ describe("WhatsApp Cloud API helpers", () => {
     const rejectFetch = vi.fn().mockResolvedValue({
       ok: false,
       status: 400,
-      json: async () => ({ error: { code: 132001 } })
+      json: async () => ({ error: { code: 132001, message: "Template not found" } })
     }) as unknown as typeof fetch;
 
     const rejected = await sendMetaTemplateMessage(
@@ -94,7 +95,24 @@ describe("WhatsApp Cloud API helpers", () => {
       ["Maria", "08/12/2026", "10:00", "Alongamento", "Rua das Flores, 123"],
       rejectFetch
     );
-    expect(rejected).toEqual({ accepted: false, errorCode: 132001 });
+    expect(rejected).toEqual({ accepted: false, errorCode: 132001, errorMessage: "Template not found" });
+  });
+
+  it("supports custom variable mapping and zero-variable templates", () => {
+    const sample = {
+      clientName: "Maria",
+      dateFormatted: "08/12/2026",
+      startTime: "14:00",
+      serviceTitle: "Alongamento",
+      address: "Rua das Flores, 123",
+      confirmationCode: "ABCD1234"
+    };
+    expect(buildTemplateParameters("hello_world", sample)).toEqual([]);
+    expect(buildTemplateParameters("meu_modelo", sample, ["clientName", "dateTime", "address"])).toEqual([
+      "Maria",
+      "08/12/2026 às 14:00",
+      "Rua das Flores, 123"
+    ]);
   });
 
   it("builds 4 parameters for appointment_confirmed and 5 for lembrete_agendamento", () => {

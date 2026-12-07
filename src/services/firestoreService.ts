@@ -128,11 +128,22 @@ export async function createStaffAccess(email: string, password: string, name: s
   await httpsCallable(functions, "createStaff")({ email, password, name });
 }
 
+export type TemplateVariableKey =
+  | "clientName"
+  | "dateFormatted"
+  | "startTime"
+  | "dateTime"
+  | "serviceTitle"
+  | "address"
+  | "confirmationCode";
+
 export interface WhatsAppStatus {
   configured: boolean;
   phoneNumberId: string;
   apiVersion: string;
   templateName: string;
+  templateLanguage: string;
+  templateVariables: TemplateVariableKey[];
   verifyToken: string;
   hasAccessToken: boolean;
   hasAppSecret: boolean;
@@ -147,6 +158,8 @@ export async function saveWhatsAppSettings(data: {
   phoneNumberId: string;
   apiVersion: string;
   templateName: string;
+  templateLanguage: string;
+  templateVariables: TemplateVariableKey[];
   verifyToken: string;
   accessToken?: string;
   appSecret?: string;

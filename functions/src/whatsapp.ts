@@ -6,11 +6,32 @@ import { DEFAULT_SETTINGS } from "../../src/lib/defaults";
 import { requireStaff } from "./core";
 import type { Appointment, StudioSettings } from "../../src/types";
 
+export type TemplateVariableKey =
+  | "clientName"
+  | "dateFormatted"
+  | "startTime"
+  | "dateTime"
+  | "serviceTitle"
+  | "address"
+  | "confirmationCode";
+
+export const VALID_TEMPLATE_VARIABLE_KEYS: TemplateVariableKey[] = [
+  "clientName",
+  "dateFormatted",
+  "startTime",
+  "dateTime",
+  "serviceTitle",
+  "address",
+  "confirmationCode"
+];
+
 export interface WhatsAppConfig {
   accessToken: string;
   phoneNumberId: string;
   apiVersion: string;
   templateName: string;
+  templateLanguage: string;
+  templateVariables?: TemplateVariableKey[];
   verifyToken: string;
   appSecret?: string;
 }
@@ -72,19 +93,24 @@ export async function loadWhatsAppConfig(db: Firestore): Promise<WhatsAppConfig 
   const phoneNumberId = (process.env.META_PHONE_NUMBER_ID || data.phoneNumberId || "").trim();
   const apiVersion = (process.env.META_API_VERSION || data.apiVersion || "v22.0").trim();
   const templateName = (process.env.META_TEMPLATE_NAME || data.templateName || "lembrete_agendamento").trim();
+  const templateLanguage = (process.env.META_TEMPLATE_LANGUAGE || data.templateLanguage || "pt_BR").trim();
+  const templateVariables = Array.isArray(data.templateVariables)
+    ? data.templateVariables.filter((k): k is TemplateVariableKey => VALID_TEMPLATE_VARIABLE_KEYS.includes(k as TemplateVariableKey))
+    : undefined;
   const verifyToken = (process.env.META_WEBHOOK_VERIFY_TOKEN || data.verifyToken || "").trim();
   const appSecret = (process.env.META_APP_SECRET || data.appSecret || "").trim() || undefined;
 
   if (!verifyToken && !accessToken && !phoneNumberId) return null;
-  return { accessToken, phoneNumberId, apiVersion, templateName, verifyToken, appSecret };
+  return { accessToken, phoneNumberId, apiVersion, templateName, templateLanguage, templateVariables, verifyToken, appSecret };
 }
 
 export function validateSendConfig(config: WhatsAppConfig | null): asserts config is WhatsAppConfig {
   if (!config || !config.accessToken || !/^\d+$/.test(config.phoneNumberId) ||
-      !/^v\d+\.\d+$/.test(config.apiVersion) || !/^[a-z0-9_]+$/.test(config.templateName)) {
+      !/^v\d+\.\d+$/.test(config.apiVersion) || !/^[a-z0-9_]+$/.test(config.templateName) ||
+      !/^[a-z]{2}(_[A-Z]{2})?$/.test(config.templateLanguage)) {
     throw new HttpsError(
       "failed-precondition",
-      "Configure o Token de Acesso, Phone Number ID, Versão da API e Nome do Template da Meta antes de enviar."
+      "Configure o Token de Acesso, Phone Number ID, Versão da API, Idioma e Nome do Template da Meta antes de enviar."
     );
   }
 }
@@ -98,8 +124,22 @@ export function buildTemplateParameters(
     serviceTitle: string;
     address: string;
     confirmationCode: string;
-  }
+  },
+  templateVariables?: TemplateVariableKey[]
 ): string[] {
+  if (Array.isArray(templateVariables)) {
+    const map: Record<TemplateVariableKey, string> = {
+      clientName: data.clientName,
+      dateFormatted: data.dateFormatted,
+      startTime: data.startTime,
+      dateTime: `${data.dateFormatted} às ${data.startTime}`,
+      serviceTitle: data.serviceTitle,
+      address: data.address,
+      confirmationCode: data.confirmationCode
+    };
+    return templateVariables.map((key) => map[key]);
+  }
+  if (templateName === "hello_world") return [];
   if (templateName === "appointment_confirmed") {
     return [
       data.clientName,
@@ -116,11 +156,24 @@ export async function sendMetaTemplateMessage(
   phoneWithDDD: string,
   parameters: string[],
   fetchFn: typeof fetch = fetch
-): Promise<{ accepted: true; messageId: string } | { accepted: false; errorCode: string | number }> {
+): Promise<{ accepted: true; messageId: string } | { accepted: false; errorCode: string | number; errorMessage?: string }> {
   validateSendConfig(config);
   const to = normalizeBrazilianPhone(phoneWithDDD);
-  if (parameters.length < 4 || parameters.length > 5 || parameters.some((v) => typeof v !== "string" || !v.trim())) {
-    throw new HttpsError("invalid-argument", "O template precisa de 4 ou 5 parâmetros de texto válidos.");
+  if (parameters.length > 10 || parameters.some((v) => typeof v !== "string" || !v.trim())) {
+    throw new HttpsError("invalid-argument", "As variáveis do template precisam ser textos válidos.");
+  }
+
+  const templatePayload: Record<string, unknown> = {
+    name: config.templateName,
+    language: { code: config.templateLanguage || "pt_BR" }
+  };
+  if (parameters.length > 0) {
+    templatePayload.components = [
+      {
+        type: "body",
+        parameters: parameters.map((text) => ({ type: "text", text }))
+      }
+    ];
   }
 
   const response = await fetchFn(
@@ -136,16 +189,7 @@ export async function sendMetaTemplateMessage(
         recipient_type: "individual",
         to,
         type: "template",
-        template: {
-          name: config.templateName,
-          language: { code: "pt_BR" },
-          components: [
-            {
-              type: "body",
-              parameters: parameters.map((text) => ({ type: "text", text }))
-            }
-          ]
-        }
+        template: templatePayload
       })
     }
   );
@@ -159,7 +203,11 @@ export async function sendMetaTemplateMessage(
     return { accepted: true, messageId: body.messages[0].id };
   }
   if (response.status >= 400 && response.status < 500 && body.error) {
-    return { accepted: false, errorCode: body.error.code || response.status };
+    return {
+      accepted: false,
+      errorCode: body.error.code || response.status,
+      errorMessage: body.error.message
+    };
   }
   throw new Error(`Resposta inesperada da Meta (HTTP ${response.status}).`);
 }
@@ -208,14 +256,18 @@ export async function runDailyReminders(
       continue;
     }
 
-    const params = buildTemplateParameters(config.templateName, {
-      clientName: item.clientName,
-      dateFormatted: dates.formatted,
-      startTime: item.startTime,
-      serviceTitle: item.serviceTitle,
-      address,
-      confirmationCode: item.id.slice(0, 8).toUpperCase()
-    });
+    const params = buildTemplateParameters(
+      config.templateName,
+      {
+        clientName: item.clientName,
+        dateFormatted: dates.formatted,
+        startTime: item.startTime,
+        serviceTitle: item.serviceTitle,
+        address,
+        confirmationCode: item.id.slice(0, 8).toUpperCase()
+      },
+      config.templateVariables
+    );
     if (params.some((v) => typeof v !== "string" || !v.trim())) {
       summary.errors++;
       continue;
@@ -352,6 +404,8 @@ export async function getWhatsAppConfigStatus(db: Firestore, uid?: string) {
     phoneNumberId: config?.phoneNumberId || "",
     apiVersion: config?.apiVersion || "v22.0",
     templateName: config?.templateName || "lembrete_agendamento",
+    templateLanguage: config?.templateLanguage || "pt_BR",
+    templateVariables: config?.templateVariables ?? ["clientName", "dateFormatted", "startTime", "serviceTitle", "address"],
     verifyToken: config?.verifyToken || "",
     hasAccessToken: Boolean(config?.accessToken),
     hasAppSecret: Boolean(config?.appSecret)
@@ -368,6 +422,12 @@ export async function saveWhatsAppConfig(db: Firestore, input: Record<string, un
   const templateName = typeof input.templateName === "string" && input.templateName.trim()
     ? input.templateName.trim()
     : existing?.templateName || "lembrete_agendamento";
+  const templateLanguage = typeof input.templateLanguage === "string" && input.templateLanguage.trim()
+    ? input.templateLanguage.trim()
+    : existing?.templateLanguage || "pt_BR";
+  const templateVariables = Array.isArray(input.templateVariables)
+    ? input.templateVariables.filter((k): k is TemplateVariableKey => VALID_TEMPLATE_VARIABLE_KEYS.includes(k as TemplateVariableKey))
+    : existing?.templateVariables;
   const verifyToken = typeof input.verifyToken === "string" ? input.verifyToken.trim() : existing?.verifyToken || "";
   const accessToken = typeof input.accessToken === "string" && input.accessToken.trim()
     ? input.accessToken.trim()
@@ -388,12 +448,17 @@ export async function saveWhatsAppConfig(db: Firestore, input: Record<string, un
   if (!/^[a-z0-9_]+$/.test(templateName)) {
     throw new HttpsError("invalid-argument", "Nome do template inválido (use apenas letras minúsculas, números e _).");
   }
+  if (!/^[a-z]{2}(_[A-Z]{2})?$/.test(templateLanguage)) {
+    throw new HttpsError("invalid-argument", "Idioma do template inválido (ex: pt_BR, pt_PT ou en_US).");
+  }
 
   await db.doc("settings/whatsapp").set(
     {
       phoneNumberId,
       apiVersion,
       templateName,
+      templateLanguage,
+      ...(templateVariables ? { templateVariables } : {}),
       verifyToken,
       accessToken,
       ...(appSecret ? { appSecret } : {}),

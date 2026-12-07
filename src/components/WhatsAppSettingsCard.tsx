@@ -1,10 +1,11 @@
 import { useState, useEffect } from "react";
-import { MessageSquare, Copy, Check, Send, Save, Loader2, ShieldCheck } from "lucide-react";
+import { MessageSquare, Copy, Check, Send, Save, Loader2, ShieldCheck, Plus, Trash2 } from "lucide-react";
 import {
   fetchWhatsAppStatus,
   saveWhatsAppSettings,
   sendTestWhatsAppReminder,
   triggerTomorrowRemindersNow,
+  type TemplateVariableKey,
   type WhatsAppStatus
 } from "../services/firestoreService";
 
@@ -14,11 +15,29 @@ interface WhatsAppSettingsCardProps {
 
 const WEBHOOK_URL = "https://southamerica-east1-studio-nails-josafa.cloudfunctions.net/whatsappWebhook";
 
+const VARIABLE_OPTIONS: Array<{ value: TemplateVariableKey; label: string }> = [
+  { value: "clientName", label: "Nome da Cliente" },
+  { value: "dateFormatted", label: "Data (DD/MM/AAAA)" },
+  { value: "startTime", label: "Horário (HH:mm)" },
+  { value: "dateTime", label: "Data e Horário (DD/MM/AAAA às HH:mm)" },
+  { value: "serviceTitle", label: "Procedimento(s)" },
+  { value: "address", label: "Endereço do Estúdio" },
+  { value: "confirmationCode", label: "Código de Confirmação" }
+];
+
 export function WhatsAppSettingsCard({ isOwner }: WhatsAppSettingsCardProps) {
   const [status, setStatus] = useState<WhatsAppStatus | null>(null);
   const [phoneNumberId, setPhoneNumberId] = useState("");
   const [apiVersion, setApiVersion] = useState("v22.0");
   const [templateName, setTemplateName] = useState("lembrete_agendamento");
+  const [templateLanguage, setTemplateLanguage] = useState("pt_BR");
+  const [templateVariables, setTemplateVariables] = useState<TemplateVariableKey[]>([
+    "clientName",
+    "dateFormatted",
+    "startTime",
+    "serviceTitle",
+    "address"
+  ]);
   const [verifyToken, setVerifyToken] = useState("");
   const [accessToken, setAccessToken] = useState("");
   const [appSecret, setAppSecret] = useState("");
@@ -37,6 +56,10 @@ export function WhatsAppSettingsCard({ isOwner }: WhatsAppSettingsCardProps) {
         setPhoneNumberId(data.phoneNumberId);
         setApiVersion(data.apiVersion || "v22.0");
         setTemplateName(data.templateName || "lembrete_agendamento");
+        setTemplateLanguage(data.templateLanguage || "pt_BR");
+        if (Array.isArray(data.templateVariables)) {
+          setTemplateVariables(data.templateVariables);
+        }
         setVerifyToken(data.verifyToken);
       })
       .catch(() => {
@@ -52,6 +75,22 @@ export function WhatsAppSettingsCard({ isOwner }: WhatsAppSettingsCardProps) {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const applyPreset = (preset: "lembrete" | "appointment" | "hello") => {
+    if (preset === "lembrete") {
+      setTemplateName("lembrete_agendamento");
+      setTemplateLanguage("pt_BR");
+      setTemplateVariables(["clientName", "dateFormatted", "startTime", "serviceTitle", "address"]);
+    } else if (preset === "appointment") {
+      setTemplateName("appointment_confirmed");
+      setTemplateLanguage("pt_BR");
+      setTemplateVariables(["clientName", "dateTime", "serviceTitle", "confirmationCode"]);
+    } else {
+      setTemplateName("hello_world");
+      setTemplateLanguage("en_US");
+      setTemplateVariables([]);
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSaving(true);
@@ -61,6 +100,8 @@ export function WhatsAppSettingsCard({ isOwner }: WhatsAppSettingsCardProps) {
         phoneNumberId: phoneNumberId.trim(),
         apiVersion: apiVersion.trim(),
         templateName: templateName.trim(),
+        templateLanguage: templateLanguage.trim(),
+        templateVariables,
         verifyToken: verifyToken.trim(),
         ...(accessToken.trim() ? { accessToken: accessToken.trim() } : {}),
         ...(appSecret.trim() ? { appSecret: appSecret.trim() } : {})
@@ -69,7 +110,7 @@ export function WhatsAppSettingsCard({ isOwner }: WhatsAppSettingsCardProps) {
       setAppSecret("");
       const updated = await fetchWhatsAppStatus();
       setStatus(updated);
-      setFeedback({ type: "ok", text: "Configurações da Meta Cloud API salvas com segurança no servidor!" });
+      setFeedback({ type: "ok", text: "Credenciais e modelo da Meta salvos com segurança no servidor!" });
     } catch (err) {
       setFeedback({ type: "err", text: err instanceof Error ? err.message : "Erro ao salvar configurações." });
     } finally {
@@ -165,7 +206,7 @@ export function WhatsAppSettingsCard({ isOwner }: WhatsAppSettingsCardProps) {
         </p>
       )}
 
-      <form onSubmit={handleSave} className="space-y-3">
+      <form onSubmit={handleSave} className="space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -174,7 +215,7 @@ export function WhatsAppSettingsCard({ isOwner }: WhatsAppSettingsCardProps) {
             <input
               type="text"
               required
-              placeholder="Ex: val_brombini_webhook_2026"
+              placeholder="Ex: val_brombini_2026"
               value={verifyToken}
               onChange={(e) => setVerifyToken(e.target.value)}
               className="w-full p-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
@@ -187,35 +228,9 @@ export function WhatsAppSettingsCard({ isOwner }: WhatsAppSettingsCardProps) {
             </label>
             <input
               type="text"
-              placeholder="Ex: 123456789012345"
+              placeholder="Ex: 1452793274590912"
               value={phoneNumberId}
               onChange={(e) => setPhoneNumberId(e.target.value)}
-              className="w-full p-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Nome do Template (pt_BR)
-            </label>
-            <input
-              type="text"
-              placeholder="lembrete_agendamento"
-              value={templateName}
-              onChange={(e) => setTemplateName(e.target.value)}
-              className="w-full p-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Versão da Graph API
-            </label>
-            <input
-              type="text"
-              placeholder="v22.0"
-              value={apiVersion}
-              onChange={(e) => setApiVersion(e.target.value)}
               className="w-full p-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
             />
           </div>
@@ -235,7 +250,20 @@ export function WhatsAppSettingsCard({ isOwner }: WhatsAppSettingsCardProps) {
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              App Secret da Meta {status?.hasAppSecret ? "(já salvo)" : "(opcional, valida assinatura)"}
+              Versão da Graph API
+            </label>
+            <input
+              type="text"
+              placeholder="v22.0"
+              value={apiVersion}
+              onChange={(e) => setApiVersion(e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
+            />
+          </div>
+
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              App Secret da Meta {status?.hasAppSecret ? "(já salvo)" : "(opcional, valida assinatura do webhook)"}
             </label>
             <input
               type="password"
@@ -247,6 +275,122 @@ export function WhatsAppSettingsCard({ isOwner }: WhatsAppSettingsCardProps) {
           </div>
         </div>
 
+        {/* Cadastro do Modelo (Template) */}
+        <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <h4 className="text-xs font-bold text-slate-900">Cadastro do Modelo (Template da Meta)</h4>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => applyPreset("appointment")}
+                className="px-2.5 py-1 bg-white hover:bg-rose-50 border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-700"
+              >
+                appointment_confirmed (4)
+              </button>
+              <button
+                type="button"
+                onClick={() => applyPreset("lembrete")}
+                className="px-2.5 py-1 bg-white hover:bg-rose-50 border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-700"
+              >
+                lembrete_agendamento (5)
+              </button>
+              <button
+                type="button"
+                onClick={() => applyPreset("hello")}
+                className="px-2.5 py-1 bg-white hover:bg-rose-50 border border-slate-200 rounded-lg text-[11px] font-semibold text-slate-700"
+              >
+                hello_world (0)
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Nome exato do Modelo na Meta
+              </label>
+              <input
+                type="text"
+                required
+                placeholder="Ex: appointment_confirmed"
+                value={templateName}
+                onChange={(e) => setTemplateName(e.target.value)}
+                className="w-full p-2.5 bg-white rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Idioma do Modelo na Meta
+              </label>
+              <select
+                value={templateLanguage}
+                onChange={(e) => setTemplateLanguage(e.target.value)}
+                className="w-full p-2.5 bg-white rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
+              >
+                <option value="pt_BR">Português (BR) — pt_BR</option>
+                <option value="pt_PT">Português (POR) — pt_PT</option>
+                <option value="en_US">English (US) — en_US</option>
+                <option value="es">Español — es</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-700">
+                Variáveis do corpo do modelo ({templateVariables.length})
+              </span>
+              {templateVariables.length < 7 && (
+                <button
+                  type="button"
+                  onClick={() => setTemplateVariables((prev) => [...prev, "clientName"])}
+                  className="px-2.5 py-1 bg-white hover:bg-rose-50 border border-slate-200 rounded-lg text-[11px] font-semibold text-rose-600 flex items-center gap-1"
+                >
+                  <Plus className="w-3 h-3" /> Adicionar variável
+                </button>
+              )}
+            </div>
+
+            {templateVariables.length === 0 ? (
+              <p className="text-[11px] text-slate-500 bg-white p-2.5 rounded-xl border border-slate-200">
+                Nenhuma variável configurada (ideal para modelos sem parâmetros, como <code>hello_world</code>).
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                {templateVariables.map((varKey, idx) => (
+                  <div key={idx} className="flex items-center gap-2">
+                    <span className="text-[11px] font-bold text-slate-500 w-10 shrink-0">{`{{${idx + 1}}}`}</span>
+                    <select
+                      value={varKey}
+                      onChange={(e) => {
+                        const next = [...templateVariables];
+                        next[idx] = e.target.value as TemplateVariableKey;
+                        setTemplateVariables(next);
+                      }}
+                      className="flex-1 p-2 bg-white rounded-lg border border-slate-200 text-xs"
+                    >
+                      {VARIABLE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setTemplateVariables((prev) => prev.filter((_, i) => i !== idx))}
+                      className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg"
+                      title="Remover variável"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <button
             type="submit"
@@ -254,7 +398,7 @@ export function WhatsAppSettingsCard({ isOwner }: WhatsAppSettingsCardProps) {
             className="px-4 py-2.5 bg-rose-500 hover:bg-rose-600 disabled:bg-slate-300 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs"
           >
             {isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-            Salvar Credenciais
+            Salvar Credenciais e Modelo
           </button>
 
           <button

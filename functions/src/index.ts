@@ -121,17 +121,22 @@ export const sendTestWhatsAppReminder = onCall(options, async request => {
   const res = await sendMetaTemplateMessage(
     config,
     phone,
-    buildTemplateParameters(config.templateName, {
-      clientName: "Cliente Teste",
-      dateFormatted: tomorrowDates().formatted,
-      startTime: "14:00",
-      serviceTitle: "Teste de Lembrete",
-      address,
-      confirmationCode: "TESTE001"
-    })
+    buildTemplateParameters(
+      config.templateName,
+      {
+        clientName: "Cliente Teste",
+        dateFormatted: tomorrowDates().formatted,
+        startTime: "14:00",
+        serviceTitle: "Teste de Lembrete",
+        address,
+        confirmationCode: "TESTE001"
+      },
+      config.templateVariables
+    )
   );
   if (!res.accepted) {
-    throw new HttpsError("failed-precondition", `Meta rejeitou o envio (código ${res.errorCode}).`);
+    const detail = res.errorMessage ? ` — ${res.errorMessage}` : "";
+    throw new HttpsError("failed-precondition", `Meta rejeitou o envio (código ${res.errorCode}${detail}).`);
   }
   return { messageId: res.messageId };
 });
