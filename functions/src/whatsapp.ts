@@ -89,6 +89,28 @@ export function validateSendConfig(config: WhatsAppConfig | null): asserts confi
   }
 }
 
+export function buildTemplateParameters(
+  templateName: string,
+  data: {
+    clientName: string;
+    dateFormatted: string;
+    startTime: string;
+    serviceTitle: string;
+    address: string;
+    confirmationCode: string;
+  }
+): string[] {
+  if (templateName === "appointment_confirmed") {
+    return [
+      data.clientName,
+      `${data.dateFormatted} às ${data.startTime}`,
+      data.serviceTitle,
+      data.confirmationCode
+    ];
+  }
+  return [data.clientName, data.dateFormatted, data.startTime, data.serviceTitle, data.address];
+}
+
 export async function sendMetaTemplateMessage(
   config: WhatsAppConfig,
   phoneWithDDD: string,
@@ -97,8 +119,8 @@ export async function sendMetaTemplateMessage(
 ): Promise<{ accepted: true; messageId: string } | { accepted: false; errorCode: string | number }> {
   validateSendConfig(config);
   const to = normalizeBrazilianPhone(phoneWithDDD);
-  if (parameters.length !== 5 || parameters.some((v) => typeof v !== "string" || !v.trim())) {
-    throw new HttpsError("invalid-argument", "O template precisa de 5 parâmetros de texto válidos.");
+  if (parameters.length < 4 || parameters.length > 5 || parameters.some((v) => typeof v !== "string" || !v.trim())) {
+    throw new HttpsError("invalid-argument", "O template precisa de 4 ou 5 parâmetros de texto válidos.");
   }
 
   const response = await fetchFn(
@@ -186,7 +208,14 @@ export async function runDailyReminders(
       continue;
     }
 
-    const params = [item.clientName, dates.formatted, item.startTime, item.serviceTitle, address];
+    const params = buildTemplateParameters(config.templateName, {
+      clientName: item.clientName,
+      dateFormatted: dates.formatted,
+      startTime: item.startTime,
+      serviceTitle: item.serviceTitle,
+      address,
+      confirmationCode: item.id.slice(0, 8).toUpperCase()
+    });
     if (params.some((v) => typeof v !== "string" || !v.trim())) {
       summary.errors++;
       continue;

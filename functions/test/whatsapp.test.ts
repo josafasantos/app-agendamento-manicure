@@ -1,6 +1,7 @@
 import { createHmac } from "crypto";
 import { describe, expect, it, vi } from "vitest";
 import {
+  buildTemplateParameters,
   isReminderEligible,
   normalizeBrazilianPhone,
   phoneCandidates,
@@ -94,5 +95,29 @@ describe("WhatsApp Cloud API helpers", () => {
       rejectFetch
     );
     expect(rejected).toEqual({ accepted: false, errorCode: 132001 });
+  });
+
+  it("builds 4 parameters for appointment_confirmed and 5 for lembrete_agendamento", () => {
+    const sample = {
+      clientName: "Maria",
+      dateFormatted: "08/12/2026",
+      startTime: "14:00",
+      serviceTitle: "Alongamento",
+      address: "Rua das Flores, 123",
+      confirmationCode: "ABCD1234"
+    };
+    expect(buildTemplateParameters("appointment_confirmed", sample)).toEqual([
+      "Maria",
+      "08/12/2026 às 14:00",
+      "Alongamento",
+      "ABCD1234"
+    ]);
+    expect(buildTemplateParameters("lembrete_agendamento", sample)).toEqual([
+      "Maria",
+      "08/12/2026",
+      "14:00",
+      "Alongamento",
+      "Rua das Flores, 123"
+    ]);
   });
 });

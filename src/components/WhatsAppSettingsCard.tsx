@@ -196,7 +196,7 @@ export function WhatsAppSettingsCard({ isOwner }: WhatsAppSettingsCardProps) {
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Nome do Template (pt_BR, 5 variáveis)
+              Nome do Template (pt_BR)
             </label>
             <input
               type="text"

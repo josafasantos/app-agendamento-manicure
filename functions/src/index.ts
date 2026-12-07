@@ -5,6 +5,7 @@ import { onCall, onRequest, HttpsError } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { availableSlots, bookAppointment, changeStatus, finishAppointment, requireStaff } from "./core";
 import {
+  buildTemplateParameters,
   getWhatsAppConfigStatus,
   loadWhatsAppConfig,
   processWebhookPayload,
@@ -117,13 +118,18 @@ export const sendTestWhatsAppReminder = onCall(options, async request => {
   }
   const settingsSnap = await db.doc("settings/business").get();
   const address = String(settingsSnap.data()?.address || "Endereço do Estúdio").trim();
-  const res = await sendMetaTemplateMessage(config, phone, [
-    "Cliente Teste",
-    tomorrowDates().formatted,
-    "14:00",
-    "Teste de Lembrete",
-    address
-  ]);
+  const res = await sendMetaTemplateMessage(
+    config,
+    phone,
+    buildTemplateParameters(config.templateName, {
+      clientName: "Cliente Teste",
+      dateFormatted: tomorrowDates().formatted,
+      startTime: "14:00",
+      serviceTitle: "Teste de Lembrete",
+      address,
+      confirmationCode: "TESTE001"
+    })
+  );
   if (!res.accepted) {
     throw new HttpsError("failed-precondition", `Meta rejeitou o envio (código ${res.errorCode}).`);
   }
