@@ -128,6 +128,53 @@ export async function createStaffAccess(email: string, password: string, name: s
   await httpsCallable(functions, "createStaff")({ email, password, name });
 }
 
+export interface WhatsAppStatus {
+  configured: boolean;
+  phoneNumberId: string;
+  apiVersion: string;
+  templateName: string;
+  verifyToken: string;
+  hasAccessToken: boolean;
+  hasAppSecret: boolean;
+}
+
+export async function fetchWhatsAppStatus(): Promise<WhatsAppStatus> {
+  const result = await httpsCallable<undefined, WhatsAppStatus>(functions, "getWhatsAppStatus")();
+  return result.data;
+}
+
+export async function saveWhatsAppSettings(data: {
+  phoneNumberId: string;
+  apiVersion: string;
+  templateName: string;
+  verifyToken: string;
+  accessToken?: string;
+  appSecret?: string;
+}) {
+  await httpsCallable(functions, "saveWhatsAppSettings")(data);
+}
+
+export async function triggerTomorrowRemindersNow(): Promise<{
+  date: string;
+  accepted: number;
+  skipped: number;
+  errors: number;
+}> {
+  const result = await httpsCallable<undefined, { date: string; accepted: number; skipped: number; errors: number }>(
+    functions,
+    "triggerTomorrowReminders"
+  )();
+  return result.data;
+}
+
+export async function sendTestWhatsAppReminder(phone: string): Promise<{ messageId: string }> {
+  const result = await httpsCallable<{ phone: string }, { messageId: string }>(
+    functions,
+    "sendTestWhatsAppReminder"
+  )({ phone });
+  return result.data;
+}
+
 // ==========================================
 // 4. CLIENTES & CRM
 // ==========================================

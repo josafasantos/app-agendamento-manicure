@@ -28,6 +28,7 @@ import { ClientDetailModal } from "./ClientDetailModal";
 import { ServiceModal } from "./ServiceModal";
 import { SettingsModal } from "./SettingsModal";
 import { AddStaffModal } from "./AddStaffModal";
+import { WhatsAppSettingsCard } from "./WhatsAppSettingsCard";
 import {
   subscribeAppointments,
   subscribeClients,
@@ -283,7 +284,17 @@ export default function AdminPanel({ staffRole, services, settings, todayStr }: 
                       </span>
                       {app.reminderSent && (
                         <span className="block text-[10px] text-emerald-600 font-medium mt-0.5" title="Lembrete automático enviado para o WhatsApp">
-                          ✓ Lembrete enviado
+                          ✓ Lembrete {app.reminderDeliveryStatus === "read" ? "lido" : app.reminderDeliveryStatus === "delivered" ? "entregue" : "enviado"}
+                        </span>
+                      )}
+                      {app.clientConfirmed === true && (
+                        <span className="block text-[10px] text-emerald-700 font-bold mt-0.5">
+                          ✓ Confirmada pela cliente
+                        </span>
+                      )}
+                      {app.clientConfirmed === false && app.clientConfirmationNote && (
+                        <span className="block text-[10px] text-amber-700 font-semibold mt-0.5">
+                          ⚠ {app.clientConfirmationNote}
                         </span>
                       )}
                     </div>
@@ -596,6 +607,8 @@ export default function AdminPanel({ staffRole, services, settings, todayStr }: 
               </div>
             </div>
           </div>
+
+          <WhatsAppSettingsCard isOwner={staffRole === "owner"} />
 
           <div className="bg-white rounded-2xl p-5 border border-rose-100 shadow-xs space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

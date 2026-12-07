@@ -33,6 +33,11 @@ export interface Appointment {
   createdAt: string;
   reminderSent?: boolean;
   reminderSentAt?: string;
+  reminderState?: string;
+  reminderDeliveryStatus?: "sent" | "delivered" | "read" | "failed";
+  clientConfirmed?: boolean;
+  clientConfirmedAt?: string;
+  clientConfirmationNote?: string;
 }
 
 export interface ClientProfile {
