@@ -213,7 +213,7 @@ export default function App() {
     const text = encodeURIComponent(
       `Olá! Meu nome é ${clientName}. Acabei de agendar pelo seu app:\n💅 *Serviço:* ${lastBookedAppointment.servicesText}\n📅 *Data:* ${lastBookedAppointment.date}\n⏰ *Horário:* ${lastBookedAppointment.time}\n💰 *Valor:* ${formatCurrency(lastBookedAppointment.totalPrice)}\n\nAguardo a confirmação! 😊`
     );
-    window.open(`https://wa.me/55${settings.phone}?text=${text}`, "_blank");
+    window.open(`https://wa.me/55${settings.phone}?text=${text}`, "_blank", "noopener,noreferrer");
   };
 
   const getGoogleCalendarUrl = () => {

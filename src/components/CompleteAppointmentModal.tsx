@@ -75,7 +75,7 @@ export function CompleteAppointmentModal({ appointment, maintenanceCycleDays, se
     const text = encodeURIComponent(
       `Olá ${appointment.clientName}! Passando para lembrar que sua próxima manutenção de unhas está prevista para ${returnDateInput} às ${returnTimeInput}. Podemos reservar esse horário para você? 😊`
     );
-    window.open(`https://wa.me/55${appointment.clientPhone}?text=${text}`, "_blank");
+    window.open(`https://wa.me/55${appointment.clientPhone}?text=${text}`, "_blank", "noopener,noreferrer");
   };
 
   return (

@@ -70,8 +70,7 @@ export function tomorrowDates(now = new Date()): { iso: string; formatted: strin
 }
 
 export function verifyMetaSignature(rawBody: Buffer | string | undefined, signatureHeader: string | undefined, appSecret: string | undefined): boolean {
-  if (!appSecret) return true;
-  if (!rawBody || !signatureHeader || !signatureHeader.startsWith("sha256=")) return false;
+  if (!appSecret || !rawBody || !signatureHeader || !signatureHeader.startsWith("sha256=")) return false;
   const expected = `sha256=${createHmac("sha256", appSecret).update(rawBody).digest("hex")}`;
   const expectedBuf = Buffer.from(expected, "utf8");
   const actualBuf = Buffer.from(signatureHeader, "utf8");
@@ -319,18 +318,29 @@ export async function runDailyReminders(
   return summary;
 }
 
-export async function processWebhookPayload(db: Firestore, payload: Record<string, unknown>, now = new Date()) {
-  const entries = Array.isArray(payload.entry) ? payload.entry : [];
+export async function processWebhookPayload(
+  db: Firestore,
+  payload: Record<string, unknown>,
+  now = new Date(),
+  expectedPhoneNumberId?: string
+) {
+  const entries = (Array.isArray(payload.entry) ? payload.entry : []).slice(0, 10);
   for (const entry of entries) {
-    const changes = Array.isArray((entry as { changes?: unknown[] }).changes)
+    const changes = (Array.isArray((entry as { changes?: unknown[] }).changes)
       ? (entry as { changes: Array<{ value?: Record<string, unknown> }> }).changes
-      : [];
+      : []
+    ).slice(0, 10);
     for (const change of changes) {
       const value = change.value;
       if (!value) continue;
 
+      const metadataPhoneId = (value.metadata as { phone_number_id?: string } | undefined)?.phone_number_id;
+      if (expectedPhoneNumberId && metadataPhoneId && metadataPhoneId !== expectedPhoneNumberId) {
+        continue;
+      }
+
       // 1. Atualização de status de entrega (sent, delivered, read, failed)
-      const statuses = Array.isArray(value.statuses) ? value.statuses : [];
+      const statuses = (Array.isArray(value.statuses) ? value.statuses : []).slice(0, 50);
       for (const st of statuses as Array<{ id?: string; status?: string }>) {
         if (!st.id || !["sent", "delivered", "read", "failed"].includes(String(st.status))) continue;
         const snap = await db.collection("appointments").where("reminderMessageId", "==", st.id).limit(1).get();
@@ -343,8 +353,9 @@ export async function processWebhookPayload(db: Firestore, payload: Record<strin
       }
 
       // 2. Resposta recebida da cliente (ex.: "Confirmar", "Sim", "Ok", ou botão interativo)
-      const messages = Array.isArray(value.messages) ? value.messages : [];
+      const messages = (Array.isArray(value.messages) ? value.messages : []).slice(0, 20);
       for (const msg of messages as Array<{
+        id?: string;
         from?: string;
         type?: string;
         text?: { body?: string };
@@ -366,28 +377,33 @@ export async function processWebhookPayload(db: Firestore, payload: Record<strin
 
         const candidates = phoneCandidates(msg.from);
         const todayIso = studioDate(now);
+        // Consulta single-field por clientPhone para evitar dependência de índice composto; filtra data em memória.
         const appointmentsSnap = await db
           .collection("appointments")
           .where("clientPhone", "in", candidates)
-          .where("date", ">=", todayIso)
           .get();
 
         const targetDoc = appointmentsSnap.docs
-          .map((d) => ({ ref: d.ref, data: d.data() as Appointment }))
-          .filter((a) => a.data.status === "confirmed")
+          .map((d) => ({ ref: d.ref, data: d.data() as Appointment & { lastWebhookMessageId?: string } }))
+          .filter((a) => a.data.status === "confirmed" && a.data.date >= todayIso)
           .sort((a, b) => `${a.data.date}T${a.data.startTime}`.localeCompare(`${b.data.date}T${b.data.startTime}`))[0];
 
         if (targetDoc) {
+          if (msg.id && targetDoc.data.lastWebhookMessageId === msg.id) {
+            continue;
+          }
           await targetDoc.ref.update(
             isPositive
               ? {
                   clientConfirmed: true,
                   clientConfirmedAt: now.toISOString(),
-                  clientConfirmationNote: rawReply.trim().slice(0, 200)
+                  clientConfirmationNote: rawReply.trim().slice(0, 200),
+                  ...(msg.id ? { lastWebhookMessageId: msg.id } : {})
                 }
               : {
                   clientConfirmed: false,
-                  clientConfirmationNote: `Cliente respondeu: ${rawReply.trim().slice(0, 180)}`
+                  clientConfirmationNote: `Cliente respondeu: ${rawReply.trim().slice(0, 180)}`,
+                  ...(msg.id ? { lastWebhookMessageId: msg.id } : {})
                 }
           );
         }
@@ -406,7 +422,7 @@ export async function getWhatsAppConfigStatus(db: Firestore, uid?: string) {
     templateName: config?.templateName || "lembrete_agendamento",
     templateLanguage: config?.templateLanguage || "pt_BR",
     templateVariables: config?.templateVariables ?? ["clientName", "dateFormatted", "startTime", "serviceTitle", "address"],
-    verifyToken: config?.verifyToken || "",
+    hasVerifyToken: Boolean(config?.verifyToken),
     hasAccessToken: Boolean(config?.accessToken),
     hasAppSecret: Boolean(config?.appSecret)
   };
@@ -428,7 +444,9 @@ export async function saveWhatsAppConfig(db: Firestore, input: Record<string, un
   const templateVariables = Array.isArray(input.templateVariables)
     ? input.templateVariables.filter((k): k is TemplateVariableKey => VALID_TEMPLATE_VARIABLE_KEYS.includes(k as TemplateVariableKey))
     : existing?.templateVariables;
-  const verifyToken = typeof input.verifyToken === "string" ? input.verifyToken.trim() : existing?.verifyToken || "";
+  const verifyToken = typeof input.verifyToken === "string" && input.verifyToken.trim()
+    ? input.verifyToken.trim()
+    : existing?.verifyToken || "";
   const accessToken = typeof input.accessToken === "string" && input.accessToken.trim()
     ? input.accessToken.trim()
     : existing?.accessToken || "";

@@ -144,7 +144,7 @@ export interface WhatsAppStatus {
   templateName: string;
   templateLanguage: string;
   templateVariables: TemplateVariableKey[];
-  verifyToken: string;
+  hasVerifyToken: boolean;
   hasAccessToken: boolean;
   hasAppSecret: boolean;
 }
@@ -160,7 +160,7 @@ export async function saveWhatsAppSettings(data: {
   templateName: string;
   templateLanguage: string;
   templateVariables: TemplateVariableKey[];
-  verifyToken: string;
+  verifyToken?: string;
   accessToken?: string;
   appSecret?: string;
 }) {

@@ -25,6 +25,31 @@ export async function requireStaff(db: Firestore, uid?: string, ownerOnly = fals
   }
 }
 
+export async function checkRateLimit(
+  db: Firestore,
+  key: string,
+  maxRequests: number,
+  windowMs: number,
+  now = new Date()
+) {
+  const safeKey = key.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 120) || "unknown";
+  const ref = db.doc(`rateLimits/${safeKey}`);
+  const nowMs = now.getTime();
+  await db.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    const data = snap.data() as { count?: number; resetAt?: number } | undefined;
+    if (!data || !Number.isFinite(data.resetAt) || nowMs > data.resetAt!) {
+      tx.set(ref, { count: 1, resetAt: nowMs + windowMs });
+      return;
+    }
+    const count = data.count || 0;
+    if (count >= maxRequests) {
+      throw new HttpsError("resource-exhausted", "Muitas solicitações. Aguarde alguns instantes e tente novamente.");
+    }
+    tx.update(ref, { count: count + 1 });
+  });
+}
+
 async function catalog(db: Firestore, input: Record<string, unknown>, tx?: FirestoreTransaction) {
   const ids = text(input.serviceId, 1000).split(",");
   if (!ids.length || ids.length > 20 || new Set(ids).size !== ids.length || ids.some(id => !/^[\w-]+$/.test(id))) {
@@ -88,8 +113,24 @@ export async function bookAppointment(db: Firestore, input: Record<string, unkno
     }
     const endTime = selected ? endTimeFor(startTime, selected.totalDurationMinutes) : text(input.endTime, 5);
     const duration = timeMinutes(endTime) - timeMinutes(startTime);
-    if (!Number.isFinite(duration) || duration <= 0 || new Date(`${date}T${startTime}:00-03:00`) <= now) {
+    const startAt = new Date(`${date}T${startTime}:00-03:00`);
+    if (!Number.isFinite(duration) || duration <= 0 || startAt <= now) {
       throw new HttpsError("invalid-argument", "Intervalo inválido ou no passado.");
+    }
+    if (!isBlock && !uid) {
+      const maxDate = new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000);
+      if (startAt > maxDate) {
+        throw new HttpsError("invalid-argument", "Agendamentos são permitidos com até 60 dias de antecedência.");
+      }
+      const phoneSnap = await tx.get(db.collection("appointments").where("clientPhone", "==", clientPhone));
+      const todayIso = studioDate(now);
+      const activeForPhone = phoneSnap.docs.filter(d => {
+        const data = d.data() as Appointment;
+        return data.status === "confirmed" && data.date >= todayIso;
+      }).length;
+      if (activeForPhone >= 3) {
+        throw new HttpsError("resource-exhausted", "Você já possui 3 agendamentos ativos. Entre em contato pelo WhatsApp para alterar.");
+      }
     }
     const day = await tx.get(db.collection("appointments").where("date", "==", date));
     const appointments = day.docs.map(d => d.data() as Appointment);
@@ -130,6 +171,12 @@ export async function changeStatus(db: Firestore, input: Record<string, unknown>
     const snapshot = await tx.get(ref);
     if (!snapshot.exists) throw new HttpsError("not-found", "Agendamento não encontrado.");
     const appointment = snapshot.data() as Appointment;
+    if (appointment.status === "completed") {
+      await requireStaff(db, uid, true);
+      if (status !== "confirmed") {
+        throw new HttpsError("failed-precondition", "Atendimentos concluídos não podem ser cancelados diretamente para preservar a integridade do caixa.");
+      }
+    }
     const lock = db.doc(`bookingDays/${appointment.date}`);
     await tx.get(lock);
     if (appointment.status === "cancelled" && status !== "cancelled") {
@@ -157,7 +204,7 @@ export async function finishAppointment(db: Firestore, input: Record<string, unk
     const snapshot = await tx.get(ref);
     if (!snapshot.exists) throw new HttpsError("not-found", "Agendamento não encontrado.");
     const appointment = snapshot.data() as Appointment;
-    if (appointment.status === "cancelled" || appointment.serviceId === "bloqueio") {
+    if (appointment.status === "cancelled" || appointment.status === "no_show" || appointment.serviceId === "bloqueio") {
       throw new HttpsError("failed-precondition", "Este agendamento não pode ser concluído.");
     }
     // Includes legacy income with random IDs, so reopening does not charge twice.

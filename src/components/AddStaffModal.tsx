@@ -38,7 +38,7 @@ export function AddStaffModal({ isOpen, onClose }: AddStaffModalProps) {
       if (error.code === "auth/email-already-in-use") {
         setErrorMessage("Este e-mail já possui cadastro.");
       } else if (error.code === "auth/weak-password") {
-        setErrorMessage("A senha deve ter no mínimo 6 caracteres.");
+        setErrorMessage("A senha deve ter no mínimo 10 caracteres com letras e números.");
       } else {
         setErrorMessage(error.message || "Erro ao cadastrar novo acesso.");
       }
@@ -121,7 +121,8 @@ export function AddStaffModal({ isOpen, onClose }: AddStaffModalProps) {
               <input
                 type="password"
                 required
-                placeholder="Mínimo 6 dígitos"
+                minLength={10}
+                placeholder="Mínimo 10 caracteres (letras e números)"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"

@@ -8,19 +8,59 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.active == true
         && get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.role in ['owner', 'staff'];
     }
+
+    function owner() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/staff/$(request.auth.uid))
+        && get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.active == true
+        && get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.role == 'owner';
+    }
+
     match /staff/{uid} {
       allow get: if request.auth != null && request.auth.uid == uid;
       allow list, write: if false;
     }
+
     match /services/{serviceId} {
       allow read: if true;
-      allow write: if staff();
+      allow create, update: if owner()
+        && request.resource.data.keys().hasAll(['title', 'price', 'durationMinutes', 'category', 'active'])
+        && request.resource.data.keys().hasOnly(['id', 'title', 'description', 'price', 'durationMinutes', 'category', 'active'])
+        && (!('id' in request.resource.data) || request.resource.data.id == serviceId)
+        && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 120
+        && (!('description' in request.resource.data) || (request.resource.data.description is string && request.resource.data.description.size() <= 300))
+        && request.resource.data.price is number && request.resource.data.price >= 0
+        && request.resource.data.durationMinutes is int && request.resource.data.durationMinutes > 0 && request.resource.data.durationMinutes <= 480
+        && request.resource.data.category in ['alongamento', 'manutencao', 'natural', 'adicional']
+        && request.resource.data.active is bool;
+      allow delete: if owner();
     }
 
-    // Regras para configurações do estúdio (Público pode ler horário e endereço)
+    // Regras para configurações do estúdio (Público pode ler horário e endereço; somente owner edita)
     match /settings/{docId} {
       allow read: if docId == 'business';
-      allow write: if docId == 'business' && staff();
+      allow write: if docId == 'business' && owner()
+        && request.resource.data.keys().hasAll([
+          'ownerName', 'studioName', 'phone', 'address', 'workDays',
+          'dayStartTime', 'dayEndTime', 'bufferMinutes', 'cancelLimitHours', 'maintenanceCycleDays'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'ownerName', 'studioName', 'phone', 'address', 'workDays',
+          'dayStartTime', 'dayEndTime', 'lunchStart', 'lunchEnd',
+          'bufferMinutes', 'cancelLimitHours', 'maintenanceCycleDays'
+        ])
+        && request.resource.data.ownerName is string && request.resource.data.ownerName.size() > 0 && request.resource.data.ownerName.size() <= 120
+        && request.resource.data.studioName is string && request.resource.data.studioName.size() > 0 && request.resource.data.studioName.size() <= 120
+        && request.resource.data.phone is string && request.resource.data.phone.matches('^[0-9]{10,11}$')
+        && request.resource.data.address is string && request.resource.data.address.size() > 0 && request.resource.data.address.size() <= 200
+        && request.resource.data.workDays is list && request.resource.data.workDays.size() > 0 && request.resource.data.workDays.size() <= 7
+        && request.resource.data.dayStartTime is string && request.resource.data.dayStartTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && request.resource.data.dayEndTime is string && request.resource.data.dayEndTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && (!('lunchStart' in request.resource.data) || request.resource.data.lunchStart == '' || request.resource.data.lunchStart.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'))
+        && (!('lunchEnd' in request.resource.data) || request.resource.data.lunchEnd == '' || request.resource.data.lunchEnd.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'))
+        && request.resource.data.bufferMinutes is int && request.resource.data.bufferMinutes >= 0 && request.resource.data.bufferMinutes <= 120
+        && request.resource.data.cancelLimitHours is int && request.resource.data.cancelLimitHours >= 0 && request.resource.data.cancelLimitHours <= 168
+        && request.resource.data.maintenanceCycleDays is int && request.resource.data.maintenanceCycleDays >= 1 && request.resource.data.maintenanceCycleDays <= 90;
     }
 
     // Dados privados. Consulta pública e reservas passam por funções autenticadas pelo servidor.
@@ -29,9 +69,15 @@ service cloud.firestore {
       allow write: if false; // All mutations use trusted functions.
     }
 
-    // Fichas criadas pelo servidor; acesso direto restrito à equipe.
+    // Fichas criadas pelo servidor; equipe só pode editar anotações técnicas da cliente.
     match /clients/{clientId} {
-      allow read, update: if staff();
+      allow read: if staff();
+      allow update: if staff()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nailShape', 'favoriteColors', 'allergies', 'notes'])
+        && (!('nailShape' in request.resource.data) || request.resource.data.nailShape in ['quadrada', 'amendoada', 'bailarina', 'stiletto', 'redonda'])
+        && (!('favoriteColors' in request.resource.data) || (request.resource.data.favoriteColors is string && request.resource.data.favoriteColors.size() <= 200))
+        && (!('allergies' in request.resource.data) || (request.resource.data.allergies is string && request.resource.data.allergies.size() <= 300))
+        && (!('notes' in request.resource.data) || (request.resource.data.notes is string && request.resource.data.notes.size() <= 1000));
       allow create, delete: if false;
     }
 
@@ -46,7 +92,8 @@ service cloud.firestore {
         && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && request.resource.data.category in ['servico', 'produto', 'insumo', 'outro']
         && request.resource.data.paymentMethod in ['pix', 'cartao', 'dinheiro']
-        && request.resource.data.description is string;
+        && request.resource.data.description is string
+        && request.resource.data.description.size() > 0 && request.resource.data.description.size() <= 300;
       allow update, delete: if false;
     }
   }

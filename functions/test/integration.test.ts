@@ -48,16 +48,24 @@ describe("Firestore access rules", () => {
     await assertFails(setDoc(doc(client, "staff/stranger"), { active: true, role: "owner" }));
     await assertFails(setDoc(doc(client, "appointments/fake"), booking));
   });
-  it("keeps catalog public and staff CRM editing available", async () => {
+  it("keeps catalog public, restricts admin config to owner, and limits staff CRM updates", async () => {
     const publicDb = env.unauthenticatedContext().firestore();
     await assertSucceeds(getDoc(doc(publicDb, "services/gel")));
     await assertSucceeds(getDoc(doc(publicDb, "settings/business")));
     const member = env.authenticatedContext("member").firestore();
     await assertSucceeds(getDocs(collection(member, "appointments")));
     await assertSucceeds(updateDoc(doc(member, "clients/11988887777"), { allergies: "Atualizado" }));
-    await assertSucceeds(updateDoc(doc(member, "services/gel"), { price: 100 }));
+    await assertFails(updateDoc(doc(member, "clients/11988887777"), { totalVisits: 99 }));
+    await assertFails(updateDoc(doc(member, "services/gel"), { price: 100 }));
+    await assertFails(setDoc(doc(member, "settings/business"), { ...DEFAULT_SETTINGS, phone: "11911112222" }));
     await assertSucceeds(getDoc(doc(member, "staff/member")));
     await assertFails(getDoc(doc(member, "staff/owner")));
+
+    const owner = env.authenticatedContext("owner").firestore();
+    await assertSucceeds(updateDoc(doc(owner, "services/gel"), { price: 100 }));
+    await assertFails(updateDoc(doc(owner, "services/gel"), { price: -5 }));
+    await assertSucceeds(setDoc(doc(owner, "settings/business"), { ...DEFAULT_SETTINGS, studioName: "Atualizado" }));
+    await assertFails(setDoc(doc(owner, "settings/business"), { ...DEFAULT_SETTINGS, phone: "invalido" }));
   });
   it("blocks direct appointment/income writes even for the owner", async () => {
     const owner = env.authenticatedContext("owner").firestore();
@@ -197,4 +205,22 @@ describe("Trusted booking and payments", () => {
     await finishAppointment(db, { id, paymentMethod: "pix" }, "owner");
     expect((await db.collection("transactions").where("appointmentId", "==", id).get()).size).toBe(1);
   });
+  it("enforces booking horizon, per-phone active limit, and financial status integrity", async () => {
+    const limitBooking = { ...booking, clientPhone: "11944443333" };
+    await expect(bookAppointment(db, { ...limitBooking, date: "2027-03-01" }, undefined, now)).rejects.toMatchObject({ code: "invalid-argument" });
+
+    await bookAppointment(db, { ...limitBooking, startTime: "08:00" }, undefined, now);
+    await bookAppointment(db, { ...limitBooking, startTime: "10:00" }, undefined, now);
+    await bookAppointment(db, { ...limitBooking, startTime: "14:00" }, undefined, now);
+    await expect(bookAppointment(db, { ...limitBooking, startTime: "16:00" }, undefined, now)).rejects.toMatchObject({ code: "resource-exhausted" });
+
+    const completedId = await bookAppointment(db, { ...booking, date: "2026-11-27", startTime: "10:00", clientPhone: "11966665555" }, "owner", now);
+    await finishAppointment(db, { id: completedId, paymentMethod: "pix" }, "owner");
+    await expect(changeStatus(db, { id: completedId, status: "confirmed" }, "member", now)).rejects.toMatchObject({ code: "permission-denied" });
+    await expect(changeStatus(db, { id: completedId, status: "cancelled" }, "owner", now)).rejects.toMatchObject({ code: "failed-precondition" });
+
+    const noShowId = await bookAppointment(db, { ...booking, date: "2026-11-27", startTime: "16:00", clientPhone: "11955554444" }, "owner", now);
+    await changeStatus(db, { id: noShowId, status: "no_show" }, "member", now);
+    await expect(finishAppointment(db, { id: noShowId, paymentMethod: "pix" }, "owner")).rejects.toMatchObject({ code: "failed-precondition" });
+  }, 30000);
 });

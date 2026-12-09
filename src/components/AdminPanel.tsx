@@ -570,12 +570,16 @@ export default function AdminPanel({ staffRole, services, settings, todayStr }: 
                 <SettingsIcon className="w-4 h-4 text-rose-500" />
                 Dados do Estúdio & Expediente
               </h3>
-              <button
-                onClick={() => setIsSettingsModalOpen(true)}
-                className="px-3 py-1.5 bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-600 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all"
-              >
-                <Edit2 className="w-3.5 h-3.5" /> Editar Configurações
-              </button>
+              {staffRole === "owner" ? (
+                <button
+                  onClick={() => setIsSettingsModalOpen(true)}
+                  className="px-3 py-1.5 bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-600 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all"
+                >
+                  <Edit2 className="w-3.5 h-3.5" /> Editar Configurações
+                </button>
+              ) : (
+                <span className="text-[11px] text-slate-400 font-medium">Somente proprietária</span>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-slate-50 p-4 rounded-xl border border-slate-100">
@@ -637,15 +641,19 @@ export default function AdminPanel({ staffRole, services, settings, todayStr }: 
                 <SettingsIcon className="w-4 h-4 text-rose-500" />
                 Catálogo de Procedimentos ({services.length})
               </h3>
-              <button
-                onClick={() => {
-                  setActiveServiceForEdit(null);
-                  setIsServiceModalOpen(true);
-                }}
-                className="px-3 py-1.5 bg-rose-500 hover:bg-rose-600 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs"
-              >
-                <Plus className="w-3.5 h-3.5" /> Novo Procedimento
-              </button>
+              {staffRole === "owner" ? (
+                <button
+                  onClick={() => {
+                    setActiveServiceForEdit(null);
+                    setIsServiceModalOpen(true);
+                  }}
+                  className="px-3 py-1.5 bg-rose-500 hover:bg-rose-600 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Novo Procedimento
+                </button>
+              ) : (
+                <span className="text-[11px] text-slate-400 font-medium">Edição restrita à proprietária</span>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -653,10 +661,13 @@ export default function AdminPanel({ staffRole, services, settings, todayStr }: 
                 <div
                   key={s.id}
                   onClick={() => {
+                    if (staffRole !== "owner") return;
                     setActiveServiceForEdit(s);
                     setIsServiceModalOpen(true);
                   }}
-                  className="p-3.5 rounded-xl border border-slate-100 bg-slate-50/50 hover:border-rose-200 cursor-pointer flex justify-between items-start transition-all"
+                  className={`p-3.5 rounded-xl border border-slate-100 bg-slate-50/50 flex justify-between items-start transition-all ${
+                    staffRole === "owner" ? "hover:border-rose-200 cursor-pointer" : ""
+                  }`}
                 >
                   <div>
                     <h4 className="font-bold text-sm text-slate-900">{s.title}</h4>

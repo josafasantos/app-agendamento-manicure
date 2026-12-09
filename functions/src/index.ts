@@ -3,7 +3,7 @@ import { getFirestore } from "firebase-admin/firestore";
 import { getAuth } from "firebase-admin/auth";
 import { onCall, onRequest, HttpsError } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
-import { availableSlots, bookAppointment, changeStatus, finishAppointment, requireStaff } from "./core";
+import { availableSlots, bookAppointment, changeStatus, checkRateLimit, finishAppointment, requireStaff } from "./core";
 import {
   buildTemplateParameters,
   getWhatsAppConfigStatus,
@@ -19,18 +19,40 @@ import {
 
 initializeApp();
 const db = getFirestore();
-const options = { region: "southamerica-east1", maxInstances: 10 };
+const options = {
+  region: "southamerica-east1",
+  maxInstances: 10,
+  timeoutSeconds: 15,
+  cors: [
+    "https://espaco-val-brombini.web.app",
+    "https://studio-nails-josafa.web.app",
+    "http://localhost:5173"
+  ],
+  enforceAppCheck: process.env.ENFORCE_APP_CHECK === "true"
+};
 
-export const getAvailableSlots = onCall(options, request => availableSlots(db, request.data || {}));
-export const createBooking = onCall(options, request => bookAppointment(db, request.data || {}, request.auth?.uid));
+export const getAvailableSlots = onCall(options, async request => {
+  const ip = request.rawRequest?.ip || "unknown";
+  await checkRateLimit(db, `slots_${ip}`, 60, 60_000);
+  return availableSlots(db, request.data || {});
+});
+
+export const createBooking = onCall(options, async request => {
+  if (!request.auth?.uid) {
+    const ip = request.rawRequest?.ip || "unknown";
+    await checkRateLimit(db, `book_${ip}`, 5, 60_000);
+  }
+  return bookAppointment(db, request.data || {}, request.auth?.uid);
+});
 export const setBookingStatus = onCall(options, request => changeStatus(db, request.data || {}, request.auth?.uid));
 export const completeBooking = onCall(options, request => finishAppointment(db, request.data || {}, request.auth?.uid));
 export const createStaff = onCall(options, async request => {
   await requireStaff(db, request.auth?.uid, true);
   const { email, password, name } = request.data || {};
-  if (typeof email !== "string" || typeof password !== "string" || password.length < 6 ||
+  if (typeof email !== "string" || typeof password !== "string" || password.length < 10 ||
+      !/[A-Za-z]/.test(password) || !/\d/.test(password) ||
       typeof name !== "string" || !name.trim() || name.length > 120) {
-    throw new HttpsError("invalid-argument", "Informe nome, e-mail e uma senha de pelo menos seis caracteres.");
+    throw new HttpsError("invalid-argument", "Informe nome, e-mail e senha forte (mínimo 10 caracteres com letras e números).");
   }
   const user = await getAuth().createUser({ email: email.trim(), password, displayName: name.trim() });
   try {
@@ -45,7 +67,7 @@ export const createStaff = onCall(options, async request => {
 // ==========================================
 // META WHATSAPP CLOUD API (D+1 & WEBHOOK)
 // ==========================================
-export const whatsappWebhook = onRequest(options, async (req, res) => {
+export const whatsappWebhook = onRequest({ region: "southamerica-east1", maxInstances: 10, timeoutSeconds: 15 }, async (req, res) => {
   const config = await loadWhatsAppConfig(db);
 
   if (req.method === "GET") {
@@ -67,7 +89,7 @@ export const whatsappWebhook = onRequest(options, async (req, res) => {
       return;
     }
     try {
-      await processWebhookPayload(db, (req.body || {}) as Record<string, unknown>);
+      await processWebhookPayload(db, (req.body || {}) as Record<string, unknown>, new Date(), config?.phoneNumberId);
       res.sendStatus(200);
     } catch (error) {
       console.error("Erro no webhook WhatsApp:", error);

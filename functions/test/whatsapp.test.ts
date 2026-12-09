@@ -28,14 +28,15 @@ describe("WhatsApp Cloud API helpers", () => {
     expect(res).toEqual({ iso: "2026-12-08", formatted: "08/12/2026" });
   });
 
-  it("verifies Meta X-Hub-Signature-256 securely", () => {
+  it("verifies Meta X-Hub-Signature-256 securely (fail-closed)", () => {
     const secret = "my-app-secret";
     const body = Buffer.from(JSON.stringify({ object: "whatsapp_business_account" }), "utf8");
     const sig = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`;
     expect(verifyMetaSignature(body, sig, secret)).toBe(true);
     expect(verifyMetaSignature(body, "sha256=deadbeef", secret)).toBe(false);
     expect(verifyMetaSignature(body, undefined, secret)).toBe(false);
-    expect(verifyMetaSignature(body, undefined, undefined)).toBe(true);
+    expect(verifyMetaSignature(body, undefined, undefined)).toBe(false);
+    expect(verifyMetaSignature(body, sig, "")).toBe(false);
   });
 
   it("checks reminder eligibility accurately", () => {

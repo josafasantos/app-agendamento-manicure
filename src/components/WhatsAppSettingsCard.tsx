@@ -60,7 +60,6 @@ export function WhatsAppSettingsCard({ isOwner }: WhatsAppSettingsCardProps) {
         if (Array.isArray(data.templateVariables)) {
           setTemplateVariables(data.templateVariables);
         }
-        setVerifyToken(data.verifyToken);
       })
       .catch(() => {
         // Silencioso se ainda não houver permissão
@@ -102,10 +101,11 @@ export function WhatsAppSettingsCard({ isOwner }: WhatsAppSettingsCardProps) {
         templateName: templateName.trim(),
         templateLanguage: templateLanguage.trim(),
         templateVariables,
-        verifyToken: verifyToken.trim(),
+        ...(verifyToken.trim() ? { verifyToken: verifyToken.trim() } : {}),
         ...(accessToken.trim() ? { accessToken: accessToken.trim() } : {}),
         ...(appSecret.trim() ? { appSecret: appSecret.trim() } : {})
       });
+      setVerifyToken("");
       setAccessToken("");
       setAppSecret("");
       const updated = await fetchWhatsAppStatus();
@@ -193,6 +193,12 @@ export function WhatsAppSettingsCard({ isOwner }: WhatsAppSettingsCardProps) {
         </div>
       </div>
 
+      {status && !status.hasAppSecret && (
+        <p role="alert" className="p-3 rounded-xl text-xs font-medium border bg-amber-50 border-amber-200 text-amber-800">
+          Aviso de segurança: salve o <strong>App Secret da Meta</strong> abaixo para habilitar o processamento de eventos POST do Webhook.
+        </p>
+      )}
+
       {feedback && (
         <p
           role="alert"
@@ -210,12 +216,12 @@ export function WhatsAppSettingsCard({ isOwner }: WhatsAppSettingsCardProps) {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Verify Token do Webhook *
+              Verify Token do Webhook {status?.hasVerifyToken ? "(já salvo — preencha só para trocar)" : "*"}
             </label>
             <input
-              type="text"
-              required
-              placeholder="Ex: val_brombini_2026"
+              type="password"
+              required={!status?.hasVerifyToken}
+              placeholder={status?.hasVerifyToken ? "••••••••••••" : "Ex: val_brombini_2026"}
               value={verifyToken}
               onChange={(e) => setVerifyToken(e.target.value)}
               className="w-full p-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
@@ -263,7 +269,7 @@ export function WhatsAppSettingsCard({ isOwner }: WhatsAppSettingsCardProps) {
 
           <div className="sm:col-span-2">
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              App Secret da Meta {status?.hasAppSecret ? "(já salvo)" : "(opcional, valida assinatura do webhook)"}
+              App Secret da Meta {status?.hasAppSecret ? "(já salvo — preencha só para trocar)" : "(obrigatório para autenticar POST do webhook)"}
             </label>
             <input
               type="password"
